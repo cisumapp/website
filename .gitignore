@@ -13,3 +13,6 @@ AGENTS.md
 .DS_Store
 .vercel
 .env.local
+
+# typescript incremental build cache
+tsconfig.tsbuildinfo
