@@ -67,7 +67,7 @@ async function handler(request: NextRequest) {
 
   if (request.method !== "GET" && request.method !== "HEAD" && request.body) {
     fetchOptions.body = request.body;
-    // @ts-ignore - Required for Node.js undici fetch with ReadableStream bodies
+    // @ts-expect-error - Required for Node.js undici fetch with ReadableStream bodies
     fetchOptions.duplex = "half";
   }
 
