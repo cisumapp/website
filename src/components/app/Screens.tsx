@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Search as SearchIcon, X } from 'lucide-react';
+import { Button, Spinner } from 'glisse';
+import { HStack, VStack } from '@swiftuijs/ui';
 import posthog from 'posthog-js';
 import { TrackCard, TrackCardSkeleton, TrackRow, TrackRowSkeleton } from './TrackCard';
 import { RechordsBanner } from './Rechords';
@@ -31,7 +33,7 @@ function Shelf({ title, children }: { title: string; children: React.ReactNode }
   return (
     <section aria-label={title}>
       <h2 className="px-5 text-[22px] font-bold leading-7 text-ink">{title}</h2>
-      <div className="shelf mt-3" style={{ minHeight: 'calc(var(--card) + 62px)' }}>
+      <div className="shelf mt-3" style={{ minHeight: 'calc(var(--cover) + 62px)' }}>
         {children}
       </div>
     </section>
@@ -40,14 +42,14 @@ function Shelf({ title, children }: { title: string; children: React.ReactNode }
 
 function ShelfMessage({ children, action }: { children: React.ReactNode; action?: { label: string; run: () => void } }) {
   return (
-    <div className="flex w-full items-center justify-center gap-3 rounded-2xl border border-line bg-fill px-4 text-center text-[15px] text-ink-2" style={{ height: 'calc(var(--card) + 50px)' }}>
+    <HStack spacing={12} alignment="center" className="w-full justify-center rounded-2xl border border-line bg-fill px-4 text-center text-[15px] text-ink-2" style={{ height: 'calc(var(--cover) + 50px)' }}>
       <span>{children}</span>
       {action && (
-        <button type="button" onClick={action.run} className="pressable focus-ring rounded-full bg-brand px-4 py-1.5 text-sm font-semibold text-on-brand">
+        <Button variant="filled" size="sm" onClick={action.run}>
           {action.label}
-        </button>
+        </Button>
       )}
-    </div>
+    </HStack>
   );
 }
 
@@ -75,7 +77,7 @@ export function HomeScreen({ onOpenRechords }: { onOpenRechords: () => void }) {
   const activeKey = track ? trackKey(track) : '';
 
   return (
-    <div className="space-y-8 pb-6">
+    <VStack spacing={32} alignment="leading" className="w-full pb-6">
       <PageTitle>Home</PageTitle>
       <RechordsBanner onOpen={onOpenRechords} />
 
@@ -89,7 +91,7 @@ export function HomeScreen({ onOpenRechords }: { onOpenRechords: () => void }) {
 
       <ApiShelf title="Top Songs" shelf={topSongs} onPlay={play} />
       <ApiShelf title="Trending" shelf={trending} onPlay={play} />
-    </div>
+    </VStack>
   );
 }
 
@@ -159,6 +161,7 @@ export function SearchScreen() {
         {results.map((t) => (
           <TrackRow key={trackKey(t)} track={t} active={trackKey(t) === activeKey} busy={trackKey(t) === activeKey && status === 'loading'} onPlay={() => play(t, results)} />
         ))}
+        {phase === 'searching' && <Spinner aria-label="Searching" className="mx-auto mb-2" />}
         {phase === 'searching' && Array.from({ length: results.length ? 2 : 6 }, (_, i) => <TrackRowSkeleton key={i} />)}
         {phase === 'idle' && <p className="px-3 pt-8 text-center text-[15px] text-ink-2">Search across every source at once.</p>}
         {phase === 'error' && <p className="px-3 pt-8 text-center text-[15px] text-ink-2">Nothing came back. Check the spelling or try again.</p>}

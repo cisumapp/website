@@ -13,6 +13,8 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "src/wasm/**",
+    // Vendored verbatim (its docs: copy files unchanged); not ours to lint.
+    "src/components/liquid-glass/**",
   ]),
 ]);
 

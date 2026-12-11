@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import 'glisse/styles.css';
+import '@swiftuijs/ui/style/index.css';
 import { FloatingBar, type Tab } from '@/components/app/FloatingBar';
 import { NowPlayingContent } from '@/components/app/NowPlaying';
 import { PlayerProvider, usePlayer } from '@/components/app/PlayerProvider';

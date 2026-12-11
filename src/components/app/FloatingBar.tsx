@@ -1,7 +1,7 @@
 'use client';
 
-import { motion, useReducedMotion } from 'framer-motion';
 import { Home, Library, Search } from 'lucide-react';
+import { GlassButton, GlassTabs } from '@/components/liquid-glass';
 import { VinylSpinning } from './Vinyl';
 import { PlayPauseIcon } from './NowPlaying';
 import { usePlayer } from './PlayerProvider';
@@ -21,7 +21,6 @@ const TABS: { id: Tab; label: string; Icon: typeof Home }[] = [
  */
 export function FloatingBar({ tab, onTab, onOpenPlayer }: { tab: Tab; onTab: (tab: Tab) => void; onOpenPlayer: () => void }) {
   const { track, status, isPlaying, toggle, next } = usePlayer();
-  const reduce = useReducedMotion();
 
   return (
     <nav
@@ -45,52 +44,38 @@ export function FloatingBar({ tab, onTab, onOpenPlayer }: { tab: Tab; onTab: (ta
             </span>
           </span>
         </button>
-        <button
-          type="button"
+        <GlassButton
           onClick={toggle}
           disabled={!track}
           aria-label={isPlaying ? 'Pause' : 'Play'}
-          className="pressable focus-ring flex size-11 shrink-0 items-center justify-center rounded-full text-ink hover:bg-fill disabled:opacity-40"
-        >
-          <PlayPauseIcon status={status} />
-        </button>
-        <button
-          type="button"
+          size="md"
+          className="size-11 shrink-0 !px-0"
+          icon={<PlayPauseIcon status={status} />}
+        />
+        <GlassButton
           onClick={next}
           disabled={!track}
           aria-label="Next"
-          className="pressable focus-ring flex size-11 shrink-0 items-center justify-center rounded-full text-ink hover:bg-fill disabled:opacity-40"
-        >
-          <svg viewBox="0 0 24 24" className="size-6 fill-current" aria-hidden>
-            <path d="M5 5.5v13a1 1 0 0 0 1.55.83l9-6.5a1 1 0 0 0 0-1.66l-9-6.5A1 1 0 0 0 5 5.5ZM17 5h2v14h-2z" />
-          </svg>
-        </button>
+          size="md"
+          className="size-11 shrink-0 !px-0"
+          icon={
+            <svg viewBox="0 0 24 24" className="size-6 fill-current" aria-hidden>
+              <path d="M5 5.5v13a1 1 0 0 0 1.55.83l9-6.5a1 1 0 0 0 0-1.66l-9-6.5A1 1 0 0 0 5 5.5ZM17 5h2v14h-2z" />
+            </svg>
+          }
+        />
       </div>
 
-      <div role="tablist" className="mt-1 grid grid-cols-3 gap-1 border-t border-line pt-1">
-        {TABS.map(({ id, label, Icon }) => {
-          const active = tab === id;
-          return (
-            <button
-              key={id}
-              role="tab"
-              type="button"
-              aria-selected={active}
-              onClick={() => onTab(id)}
-              className={`focus-ring pressable relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-[18px] text-[11px] font-semibold ${active ? 'text-ink' : 'text-ink-2'}`}
-            >
-              {active && (
-                <motion.span
-                  layoutId="tab-highlight"
-                  className="absolute inset-0 rounded-[18px] bg-fill-strong"
-                  transition={reduce ? { duration: 0 } : { type: 'spring', stiffness: 500, damping: 38 }}
-                />
-              )}
-              <Icon className="relative size-5" aria-hidden />
-              <span className="relative">{label}</span>
-            </button>
-          );
-        })}
+      <div className="mt-1 flex justify-center border-t border-line pt-2">
+        <GlassTabs
+          aria-label="Sections"
+          size="lg"
+          value={tab}
+          onValueChange={onTab}
+          highlightClassName="bg-fill-strong"
+          className="w-full [&>[role=radio]]:flex-1"
+          options={TABS.map(({ id, label, Icon }) => ({ value: id, label, icon: <Icon aria-hidden /> }))}
+        />
       </div>
     </nav>
   );
