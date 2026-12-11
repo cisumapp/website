@@ -1,6 +1,7 @@
 import vm from 'vm';
 import { Innertube, Platform } from 'youtubei.js';
-import { registerHlsPlaylist, registerStream } from './runtime';
+import { registerHlsPlaylist, registerStream } from './tokens';
+import { mintPoToken } from './po-token';
 import type { MusicTrack, ResolvedStreamPayload } from './types';
 
 /**
@@ -9,17 +10,21 @@ import type { MusicTrack, ResolvedStreamPayload } from './types';
  * Streams go through the same token relay as every other provider (googlevideo URLs are locked to
  * the server's IP, so the browser cannot fetch them directly).
  *
- * Two ways to a stream. HLS is preferred: the iOS client sometimes returns an HLS manifest, whose
- * audio-only rendition has no PO-token gate (this is what the Swift YouTubeSDK plays). When it does
- * not, the progressive itag-140 URL is the fallback, and googlevideo serves only its first ~1 MiB
- * (about a minute of audio) to unauthenticated clients. From the development machine, HLS came back
- * for 1 of 12 music videos, so most tracks still hit that limit; see docs/providers/gap-table.md.
+ * Two ways to a stream. Progressive audio is the main path: a WebPO token minted per video (see
+ * ./po-token) goes on the stream URL as `pot=`, which is what lifts googlevideo's ~1 MiB cap for
+ * untokened clients — but only on web-based clients (YTMUSIC, WEB); the token is bound to the video
+ * ID. HLS through the iOS client is the fallback: its manifest needs no token and came back for
+ * 1 of 12 music videos from the dev machine. Whether the player request itself passes on a
+ * datacenter IP (Vercel) is what the preview deployment shows; playability is logged per client.
  */
 
 export const YOUTUBE_PROVIDER = 'youtube';
 
 const SEARCH_LIMIT = 12;
-const CLIENTS = ['IOS', 'YTMUSIC', 'MWEB'] as const;
+// Web clients accept the WebPO token on both the player request and stream URLs; IOS is the last
+// resort whose player request is most likely to answer from a datacenter IP (its URLs ignore pot).
+const URL_CLIENTS = ['YTMUSIC', 'WEB', 'IOS'] as const;
+const WEB_CLIENTS = new Set(['YTMUSIC', 'WEB']);
 // Googlevideo URLs carry their own `expire`; stay a minute inside it.
 const URL_SAFETY_MS = 60_000;
 const FALLBACK_URL_TTL_MS = 30 * 60_000;
@@ -87,22 +92,48 @@ const inFlight = new Map<string, Promise<Resolved>>();
 
 async function fetchStreamUrl(videoId: string): Promise<Resolved> {
   const yt = await getSession();
-  // YouTube answers "login required" per client and per video; the next client often succeeds.
-  let format: { url?: string } | undefined;
-  let lastError: unknown;
-  for (const client of CLIENTS) {
+  const poToken = await mintPoToken(videoId).catch((error) => {
+    console.warn('[youtube] PO token unavailable; streams may cap early:', error instanceof Error ? error.message : error);
+    return undefined;
+  });
+
+  // YouTube gates per client and per video; the next client often succeeds.
+  let lastError: unknown = new Error('YouTube returned no audio format');
+  for (const client of URL_CLIENTS) {
     try {
-      format = await yt.getStreamingData(videoId, { type: 'audio', quality: 'best', client });
-      if (format?.url) break;
+      const info = await yt.getBasicInfo(videoId, {
+        client,
+        // WebPO tokens are minted against this video ID; only web-based clients honor them.
+        po_token: poToken && WEB_CLIENTS.has(client) ? poToken : undefined,
+      });
+      const status = info.playability_status?.status;
+      if (status && status !== 'OK') {
+        // This line is what the Vercel preview logs are watched for ("Sign in to confirm you're not a bot").
+        console.warn(`[youtube] ${client} playability ${status}${info.playability_status?.reason ? ` (${info.playability_status.reason})` : ''}`);
+        lastError = new Error(info.playability_status?.reason || status);
+        continue;
+      }
+      // AAC first (itag 140): it plays in every engine this app targets; 251 (opus/webm) does not in Safari.
+      const audio = (info.streaming_data?.adaptive_formats ?? []).filter((format) => format.has_audio && !format.has_video);
+      const format = audio.find((f) => f.itag === 140) ?? audio.find((f) => f.itag === 139) ?? [...audio].sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))[0];
+      if (!format) {
+        lastError = new Error(`YouTube ${client} returned no audio format`);
+        continue;
+      }
+      let url = await format.decipher(yt.session.player);
+      if (poToken && WEB_CLIENTS.has(client)) {
+        const withPot = new URL(url);
+        withPot.searchParams.set('pot', poToken);
+        url = withPot.toString();
+      }
+      const expire = Number(new URL(url).searchParams.get('expire'));
+      const expiresAt = Number.isFinite(expire) && expire > 0 ? expire * 1000 - URL_SAFETY_MS : Date.now() + FALLBACK_URL_TTL_MS;
+      return { url, expiresAt };
     } catch (error) {
       lastError = error;
     }
   }
-  if (!format?.url) throw lastError instanceof Error ? lastError : new Error('YouTube returned no audio format');
-
-  const expire = Number(new URL(format.url).searchParams.get('expire'));
-  const expiresAt = Number.isFinite(expire) && expire > 0 ? expire * 1000 - URL_SAFETY_MS : Date.now() + FALLBACK_URL_TTL_MS;
-  return { url: format.url, expiresAt };
+  throw lastError instanceof Error ? lastError : new Error('YouTube returned no audio format');
 }
 
 /** Resolved URLs are reused until they expire and concurrent requests for one video share one lookup. */

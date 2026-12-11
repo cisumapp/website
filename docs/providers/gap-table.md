@@ -77,18 +77,29 @@ Notes on the table:
 5. Spotify and Airbuds (history, home, wrapped) need a signed-in session. Do not bring tokens into this repo; they
    need a per-user server-side session design first.
 
-## youtubei.js on the web side (checked 2026-12-11)
+## youtubei.js on the web side (checked 2026-12-12)
 
-`youtubei.js` (^17) is wired into `/play`: `src/lib/music/youtube.ts` searches with `yt.music.search` (about 0.6 s) and
-resolves the iOS-client progressive URL (about 0.3 s, cached per video) through the same token relay as the wasm sources.
+`youtubei.js` (^18) is wired into `/play`: `src/lib/music/youtube.ts` searches with `yt.music.search` (about 0.6 s) and
+resolves a progressive audio URL (about 0.3 s, cached per video) through the same token relay as the wasm sources.
 Search and play bypass the wasm queue, so they never wait on it.
 
-HLS first: the iOS client's `hls_manifest_url` is fetched, its audio-only rendition is relayed through
+Progressive first, with a PO token: `src/lib/music/po-token.ts` mints a WebPO token bound to the video ID server-side
+(BotGuard in a jsdom realm, ~1–5 s once per process, then ~1 ms per token) and it goes on the stream URL as `pot=` and
+on the player request as `serviceIntegrityDimensions.poToken`. Client rotation is YTMUSIC → WEB → IOS: WebPO tokens are
+only honored on web-based clients, where they lift googlevideo's ~1 MiB cap (measured 2026-12-12: seven of seven music
+videos 403 mid-file without a token, 206 with one; a wrong-binding token stays 403). MWEB no longer returns direct
+audio URLs at all and was dropped. IOS remains the last resort (its player request is the likeliest to answer from a
+datacenter IP) and still supplies the HLS manifest.
+
+HLS fallback: the iOS client's `hls_manifest_url` is fetched, its audio-only rendition is relayed through
 `/api/music/hls/<token>` (playlist and segment URLs rewritten, googlevideo is IP-locked), and the browser plays it with
 native HLS or hls.js (loaded only when needed). Start is about 0.9 s on a dev server once the track is resolved.
 
-Known limit: from this machine HLS came back for only 1 of 12 music videos. For the rest the app falls back to the
-progressive itag-140 URL, which googlevideo serves only up to ~1 MiB (about a minute); later ranges return 403. The Swift
-`YouTubeSDK` plays further because it runs on a home IP, and its WebSafari/MWEB requests are bot-gated ("Sign in to
-confirm you're not a bot") from here. A PO token would lift it; minting one is bot-detection circumvention and was not
-built. Details and the wasm-port assessment: `docs/providers/youtube-wasm-port.md`.
+Relay tokens are HMAC-signed (`src/lib/music/tokens.ts`, key in `STREAM_SIGNING_KEY`), not stored in memory: the
+upstream URL is signed into the token with an expiry, so a play and the audio/segment requests that follow can land on
+different Vercel instances. Without the env key a per-process random key is used and cross-instance lookups fail.
+
+Known limit: from this machine HLS came back for only 1 of 12 music videos; the tokened progressive path covers the
+rest. Whether the *player* request passes the datacenter-IP bot gate (Vercel's "Sign in to confirm you're not a bot")
+is still unverified; playability is logged per client (`[youtube] <client> playability ...`) for the preview
+deployment. Details and the wasm-port assessment: `docs/providers/youtube-wasm-port.md`.

@@ -1,23 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { defaultNodeSetup } from '@/wasm/platforms/node.js';
 import { instantiate } from '@/wasm/instantiate.js';
+import { registerStream } from './tokens';
 import type { MusicTrack, ResolvedStreamPayload } from './types';
 
 const RUNTIME_READY_TIMEOUT_MS = 30_000;
 const PLAY_TIMEOUT_MS = 60_000;
 // Partial results already reached the client; a slow provider must not hold the spinner forever.
 const SEARCH_SOFT_DEADLINE_MS = 20_000;
-const STREAM_TTL_MS = 10 * 60 * 1000;
-
-export type StreamEntry = {
-  url: string;
-  expiresAt: number;
-  ttlMs: number;
-  /** HLS only: upstream URLs of the playlist's segments, in the order the rewritten playlist numbers them. */
-  segments?: string[];
-  /** HLS only: the rewritten playlist, so a second fetch (seek, retry, native probe) costs nothing. */
-  playlist?: Promise<string>;
-};
 
 type PendingPlay = {
   resolve: (payload: ResolvedStreamPayload) => void;
@@ -73,8 +63,6 @@ let runtimePromise: Promise<void> | null = null;
 let requestQueue: Promise<void> = Promise.resolve();
 let pendingSearch: PendingSearch | null = null;
 let pendingPlay: PendingPlay | null = null;
-// On globalThis so every route bundle (and dev hot reloads) shares one token table.
-const streamStore: Map<string, StreamEntry> = ((globalThis as { __cisumStreams?: Map<string, StreamEntry> }).__cisumStreams ??= new Map());
 
 function getGlobalState(): GlobalState {
   return globalThis as unknown as GlobalState;
@@ -97,16 +85,6 @@ function normalizeTrack(track: any): MusicTrack {
 
 function normalizeTracks(tracks: unknown): MusicTrack[] {
   return Array.isArray(tracks) ? tracks.map(normalizeTrack) : [];
-}
-
-function cleanupExpiredStreams() {
-  const now = Date.now();
-
-  for (const [token, entry] of streamStore.entries()) {
-    if (entry.expiresAt <= now) {
-      streamStore.delete(token);
-    }
-  }
 }
 
 function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -225,74 +203,6 @@ async function ensureRuntime() {
   await runtimePromise;
 }
 
-/** Hands the browser a same-origin URL for an upstream stream; the stream route relays it with Range support. */
-export function registerStream(url: string, ttlMs: number = STREAM_TTL_MS): string {
-  const token = randomUUID();
-  streamStore.set(token, { url, ttlMs, expiresAt: Date.now() + ttlMs });
-  cleanupExpiredStreams();
-  return `/api/music/stream/${token}`;
-}
-
-/** The entry for a token, kept alive by this read (each Range request while a song plays or is paused). */
-export function getStreamEntry(token: string): StreamEntry | null {
-  cleanupExpiredStreams();
-  const entry = streamStore.get(token);
-  if (!entry) return null;
-  entry.expiresAt = Date.now() + entry.ttlMs;
-  return entry;
-}
-
-export function getStreamUrl(token: string): string | null {
-  return getStreamEntry(token)?.url ?? null;
-}
-
-/**
- * An HLS media playlist: the browser gets `/api/music/hls/<token>`, a playlist whose segments point
- * back at this server. The playlist is fetched and rewritten right away, so it is ready (or in
- * flight) by the time the browser asks for it.
- */
-export function registerHlsPlaylist(url: string, ttlMs: number = STREAM_TTL_MS): string {
-  const token = randomUUID();
-  const entry: StreamEntry = { url, ttlMs, expiresAt: Date.now() + ttlMs, segments: [] };
-  streamStore.set(token, entry);
-  cleanupExpiredStreams();
-  hlsPlaylistBody(token, entry).catch(() => {});
-  return `/api/music/hls/${token}`;
-}
-
-/** The playlist with every segment (and init map) pointed at `/api/music/hls/<token>/<index>`. Fetched once per token. */
-export function hlsPlaylistBody(token: string, entry: StreamEntry): Promise<string> {
-  entry.playlist ??= (async () => {
-    const upstream = await fetch(entry.url, { headers: { Accept: '*/*' } });
-    if (!upstream.ok) throw new Error(`HLS playlist upstream ${upstream.status}`);
-
-    const segments: string[] = [];
-    const rewrite = (uri: string) => {
-      segments.push(new URL(uri, entry.url).toString());
-      return `/api/music/hls/${token}/${segments.length - 1}`;
-    };
-
-    const body = (await upstream.text())
-      .split('\n')
-      .map((line) => {
-        const trimmed = line.trim();
-        if (!trimmed) return line;
-        if (!trimmed.startsWith('#')) return rewrite(trimmed);
-        // EXT-X-MAP / EXT-X-KEY carry a URI="..." attribute.
-        return line.replace(/URI="([^"]+)"/, (_m, uri: string) => `URI="${rewrite(uri)}"`);
-      })
-      .join('\n');
-
-    entry.segments = segments;
-    return body;
-  })();
-  // A failed fetch is not kept: the next request tries again.
-  entry.playlist.catch(() => {
-    entry.playlist = undefined;
-  });
-  return entry.playlist;
-}
-
 export async function warmRuntime() {
   await ensureRuntime();
 }
@@ -378,6 +288,8 @@ export async function resolveStream(
   trackId: string,
   hint?: string,
   match?: { title: string; artist: string },
+  /** Absolute time (ms) the caller must answer by; the play gives up before it instead of being killed. */
+  deadline?: number,
 ): Promise<ResolvedStreamPayload> {
   return enqueue(async () => {
     await ensureRuntime();
@@ -399,54 +311,118 @@ export async function resolveStream(
       trackId = same.trackId;
     }
 
-    return await new Promise<ResolvedStreamPayload>((resolve, reject) => {
-      const normalizedProvider = provider.toLowerCase();
-      let settled = false;
+    return await playResolved(provider, trackId, timeLeft(deadline));
+  });
+}
 
-      const settle = (callback: () => void) => {
-        if (settled) {
-          return;
-        }
+/** Plays a track the wasm cache already holds. Caller is on the queue and has ensured the runtime. */
+// Time left before `deadline`, capped at the normal play timeout; at least 1 s so a late call still fails cleanly.
+const timeLeft = (deadline?: number) => (deadline ? Math.max(1_000, Math.min(PLAY_TIMEOUT_MS, deadline - Date.now())) : PLAY_TIMEOUT_MS);
 
-        settled = true;
-        clearTimeout(timer);
-        if (pendingPlay === pending) {
-          pendingPlay = null;
-        }
-        callback();
-      };
+function playResolved(provider: string, trackId: string, timeoutMs: number = PLAY_TIMEOUT_MS): Promise<ResolvedStreamPayload> {
+  return new Promise<ResolvedStreamPayload>((resolve, reject) => {
+    const normalizedProvider = provider.toLowerCase();
+    let settled = false;
 
-      const timer = setTimeout(() => {
-        settle(() => {
-          // The shipped wasm never reports a failed play and can stay wedged afterwards, so the next
-          // request boots a fresh instance (a rebuilt wasm reports failures via onPlayError instead).
-          if (!mergesTrackCache()) {
-            runtimePromise = null;
-            cacheKeys = new Set();
-          }
-          reject(new Error(`Stream resolution timed out after ${PLAY_TIMEOUT_MS}ms`));
-        });
-      }, PLAY_TIMEOUT_MS);
-
-      const pending: PendingPlay = {
-        timer,
-        provider: normalizedProvider,
-        trackId,
-        resolve: (payload) => settle(() => resolve(payload)),
-        reject: (error) => settle(() => reject(error)),
-      };
-      pendingPlay = pending;
-
-      try {
-        const globalState = getGlobalState();
-        if (typeof globalState.playWasmTrack !== 'function') {
-          throw new Error('playWasmTrack is not available');
-        }
-
-        globalState.playWasmTrack(normalizedProvider, trackId);
-      } catch (error) {
-        settle(() => reject(error));
+    const settle = (callback: () => void) => {
+      if (settled) {
+        return;
       }
-    });
+
+      settled = true;
+      clearTimeout(timer);
+      if (pendingPlay === pending) {
+        pendingPlay = null;
+      }
+      callback();
+    };
+
+    const timer = setTimeout(() => {
+      settle(() => {
+        // The shipped wasm never reports a failed play and can stay wedged afterwards, so the next
+        // request boots a fresh instance (a rebuilt wasm reports failures via onPlayError instead).
+        if (!mergesTrackCache()) {
+          runtimePromise = null;
+          cacheKeys = new Set();
+        }
+        reject(new Error(`Stream resolution timed out after ${timeoutMs}ms`));
+      });
+    }, timeoutMs);
+
+    const pending: PendingPlay = {
+      timer,
+      provider: normalizedProvider,
+      trackId,
+      resolve: (payload) => settle(() => resolve(payload)),
+      reject: (error) => settle(() => reject(error)),
+    };
+    pendingPlay = pending;
+
+    try {
+      const globalState = getGlobalState();
+      if (typeof globalState.playWasmTrack !== 'function') {
+        throw new Error('playWasmTrack is not available');
+      }
+
+      globalState.playWasmTrack(normalizedProvider, trackId);
+    } catch (error) {
+      settle(() => reject(error));
+    }
+  });
+}
+
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/\((feat|ft|with)[^)]*\)|\[[^\]]*\]|-\s*(remaster|remastered|radio edit|single version).*/gi, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+/**
+ * Last resort for a track whose own source can't stream it (e.g. YouTube is bot-gated on this host):
+ * search the wasm providers for the same song and play whichever match streams. Tries matches in
+ * `preferred` provider order, then by how many play, so a dead match doesn't sink the request.
+ */
+export async function resolveStreamByMatch(
+  query: string,
+  match: { title: string; artist: string },
+  preferred: string[] = [],
+  deadline?: number,
+): Promise<ResolvedStreamPayload> {
+  return enqueue(async () => {
+    await ensureRuntime();
+
+    const found: MusicTrack[] = [];
+    await runSearch(query, (tracks) => found.push(...tracks));
+
+    const wantTitle = norm(match.title);
+    const wantArtist = norm(match.artist);
+    const artistTokens = new Set(wantArtist.split(' ').filter(Boolean));
+    const candidates = found
+      .filter((t) => cacheKeys.has(keyOf(t.provider, t.trackId)))
+      .map((t) => {
+        const title = norm(t.title);
+        const artist = norm(t.artist);
+        const titleHit = title === wantTitle || title.includes(wantTitle) || wantTitle.includes(title);
+        const artistHit = !wantArtist || artist.split(' ').some((tok) => artistTokens.has(tok));
+        const rank = preferred.indexOf(t.provider.toLowerCase());
+        return { track: t, score: (titleHit ? 2 : 0) + (artistHit ? 1 : 0), rank: rank < 0 ? preferred.length : rank };
+      })
+      // Need at least the title to line up; an artist-only hit is a different song.
+      .filter((c) => c.score >= 2)
+      .sort((a, b) => b.score - a.score || a.rank - b.rank);
+
+    let lastError: unknown = new Error('No alternate source had this track');
+    for (const { track } of candidates) {
+      // Out of time: answer with the last error instead of starting a play the function can't finish.
+      if (deadline && deadline - Date.now() < 3_000) break;
+      try {
+        const payload = await playResolved(track.provider, track.trackId, timeLeft(deadline));
+        return { ...payload, title: match.title, artist: match.artist };
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError;
   });
 }
