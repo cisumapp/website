@@ -18,4 +18,6 @@ export interface ResolvedStreamPayload {
   coverArt?: string;
   artistImage?: string;
   albumTitle?: string;
+  /** `hls` when `url` is an HLS playlist (hls.js, or native on Safari); absent for a plain audio file. */
+  format?: 'hls';
 }

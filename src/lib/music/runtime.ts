@@ -9,10 +9,14 @@ const PLAY_TIMEOUT_MS = 60_000;
 const SEARCH_SOFT_DEADLINE_MS = 20_000;
 const STREAM_TTL_MS = 10 * 60 * 1000;
 
-type StreamEntry = {
+export type StreamEntry = {
   url: string;
   expiresAt: number;
   ttlMs: number;
+  /** HLS only: upstream URLs of the playlist's segments, in the order the rewritten playlist numbers them. */
+  segments?: string[];
+  /** HLS only: the rewritten playlist, so a second fetch (seek, retry, native probe) costs nothing. */
+  playlist?: Promise<string>;
 };
 
 type PendingPlay = {
@@ -69,7 +73,8 @@ let runtimePromise: Promise<void> | null = null;
 let requestQueue: Promise<void> = Promise.resolve();
 let pendingSearch: PendingSearch | null = null;
 let pendingPlay: PendingPlay | null = null;
-const streamStore = new Map<string, StreamEntry>();
+// On globalThis so every route bundle (and dev hot reloads) shares one token table.
+const streamStore: Map<string, StreamEntry> = ((globalThis as { __cisumStreams?: Map<string, StreamEntry> }).__cisumStreams ??= new Map());
 
 function getGlobalState(): GlobalState {
   return globalThis as unknown as GlobalState;
@@ -228,13 +233,64 @@ export function registerStream(url: string, ttlMs: number = STREAM_TTL_MS): stri
   return `/api/music/stream/${token}`;
 }
 
-export function getStreamUrl(token: string): string | null {
+/** The entry for a token, kept alive by this read (each Range request while a song plays or is paused). */
+export function getStreamEntry(token: string): StreamEntry | null {
   cleanupExpiredStreams();
   const entry = streamStore.get(token);
   if (!entry) return null;
-  // Every read (each Range request while a song plays or is paused) keeps the token alive.
   entry.expiresAt = Date.now() + entry.ttlMs;
-  return entry.url;
+  return entry;
+}
+
+export function getStreamUrl(token: string): string | null {
+  return getStreamEntry(token)?.url ?? null;
+}
+
+/**
+ * An HLS media playlist: the browser gets `/api/music/hls/<token>`, a playlist whose segments point
+ * back at this server. The playlist is fetched and rewritten right away, so it is ready (or in
+ * flight) by the time the browser asks for it.
+ */
+export function registerHlsPlaylist(url: string, ttlMs: number = STREAM_TTL_MS): string {
+  const token = randomUUID();
+  const entry: StreamEntry = { url, ttlMs, expiresAt: Date.now() + ttlMs, segments: [] };
+  streamStore.set(token, entry);
+  cleanupExpiredStreams();
+  hlsPlaylistBody(token, entry).catch(() => {});
+  return `/api/music/hls/${token}`;
+}
+
+/** The playlist with every segment (and init map) pointed at `/api/music/hls/<token>/<index>`. Fetched once per token. */
+export function hlsPlaylistBody(token: string, entry: StreamEntry): Promise<string> {
+  entry.playlist ??= (async () => {
+    const upstream = await fetch(entry.url, { headers: { Accept: '*/*' } });
+    if (!upstream.ok) throw new Error(`HLS playlist upstream ${upstream.status}`);
+
+    const segments: string[] = [];
+    const rewrite = (uri: string) => {
+      segments.push(new URL(uri, entry.url).toString());
+      return `/api/music/hls/${token}/${segments.length - 1}`;
+    };
+
+    const body = (await upstream.text())
+      .split('\n')
+      .map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return line;
+        if (!trimmed.startsWith('#')) return rewrite(trimmed);
+        // EXT-X-MAP / EXT-X-KEY carry a URI="..." attribute.
+        return line.replace(/URI="([^"]+)"/, (_m, uri: string) => `URI="${rewrite(uri)}"`);
+      })
+      .join('\n');
+
+    entry.segments = segments;
+    return body;
+  })();
+  // A failed fetch is not kept: the next request tries again.
+  entry.playlist.catch(() => {
+    entry.playlist = undefined;
+  });
+  return entry.playlist;
 }
 
 export async function warmRuntime() {

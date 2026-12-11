@@ -1,0 +1,27 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getStreamEntry, hlsPlaylistBody } from '@/lib/music/runtime';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+/**
+ * Serves an HLS media playlist with every segment rewritten to `/api/music/hls/<token>/<index>`.
+ * googlevideo URLs are locked to this server's IP, so the browser can only get segments through us.
+ */
+export async function GET(_request: NextRequest, context: { params: Promise<{ token: string }> }) {
+  const { token } = await context.params;
+  const entry = getStreamEntry(token);
+  if (!entry?.segments) {
+    return NextResponse.json({ error: 'Playlist token expired or missing' }, { status: 404 });
+  }
+
+  try {
+    const body = await hlsPlaylistBody(token, entry);
+    return new NextResponse(body, {
+      headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' },
+    });
+  } catch (error) {
+    console.error('HLS playlist relay failed:', error);
+    return NextResponse.json({ error: 'Playlist unavailable' }, { status: 502 });
+  }
+}

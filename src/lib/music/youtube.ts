@@ -1,6 +1,6 @@
 import vm from 'vm';
 import { Innertube, Platform } from 'youtubei.js';
-import { registerStream } from './runtime';
+import { registerHlsPlaylist, registerStream } from './runtime';
 import type { MusicTrack, ResolvedStreamPayload } from './types';
 
 /**
@@ -9,10 +9,11 @@ import type { MusicTrack, ResolvedStreamPayload } from './types';
  * Streams go through the same token relay as every other provider (googlevideo URLs are locked to
  * the server's IP, so the browser cannot fetch them directly).
  *
- * Known limit: the progressive (itag 140) URLs this resolves serve only the first ~1 MiB, about a
- * minute of audio, because googlevideo gates later ranges. The Swift YouTubeSDK avoids that by
- * using HLS manifests from several clients instead (no PO token). Until that is ported (see
- * docs/providers/gap-table.md) a YouTube track stops after about a minute.
+ * Two ways to a stream. HLS is preferred: the iOS client sometimes returns an HLS manifest, whose
+ * audio-only rendition has no PO-token gate (this is what the Swift YouTubeSDK plays). When it does
+ * not, the progressive itag-140 URL is the fallback, and googlevideo serves only its first ~1 MiB
+ * (about a minute of audio) to unauthenticated clients. From the development machine, HLS came back
+ * for 1 of 12 music videos, so most tracks still hit that limit; see docs/providers/gap-table.md.
  */
 
 export const YOUTUBE_PROVIDER = 'youtube';
@@ -125,18 +126,73 @@ async function streamUrlFor(videoId: string): Promise<string> {
 /** Warm the URL for a track that is likely to play next, so pressing it starts without a lookup. */
 export function prefetchYouTubeStream(videoId: string): void {
   streamUrlFor(videoId).catch(() => {});
+  hlsPlaylistFor(videoId).catch(() => {});
+}
+
+type HlsEntry = { url: string | null; expiresAt: number };
+const hlsCache = new Map<string, HlsEntry>();
+const HLS_MISS_TTL_MS = 30 * 60_000;
+
+// Quoted values may contain commas (googlevideo URLs do), so a quote decides where the value ends.
+const attr = (line: string, name: string) => {
+  const match = line.match(new RegExp(`(?:^|[:,])${name}=(?:"([^"]*)"|([^,]*))`));
+  return match?.[1] ?? match?.[2];
+};
+
+/** The audio-only media playlist of an HLS master: the AAC-LC rendition when there is one. */
+export function pickAudioPlaylist(master: string): string | null {
+  const lines = master.split('\n');
+  const groupsWithAacLc = new Set<string>();
+  for (const line of lines) {
+    if (line.startsWith('#EXT-X-STREAM-INF') && line.includes('mp4a.40.2')) {
+      const group = attr(line, 'AUDIO');
+      if (group) groupsWithAacLc.add(group);
+    }
+  }
+
+  const audio = lines
+    .filter((line) => line.startsWith('#EXT-X-MEDIA') && attr(line, 'TYPE') === 'AUDIO')
+    .map((line) => ({ group: attr(line, 'GROUP-ID') ?? '', uri: attr(line, 'URI') }))
+    .filter((entry): entry is { group: string; uri: string } => Boolean(entry.uri));
+
+  return (audio.find((entry) => groupsWithAacLc.has(entry.group)) ?? audio[0])?.uri ?? null;
+}
+
+async function fetchHlsPlaylist(videoId: string): Promise<string | null> {
+  const yt = await getSession();
+  const info = await yt.getBasicInfo(videoId, { client: 'IOS' });
+  const manifest = info.streaming_data?.hls_manifest_url;
+  if (!manifest) return null;
+
+  const response = await fetch(manifest);
+  if (!response.ok) return null;
+  const playlist = pickAudioPlaylist(await response.text());
+  return playlist ? new URL(playlist, manifest).toString() : null;
+}
+
+async function hlsPlaylistFor(videoId: string): Promise<string | null> {
+  const cached = hlsCache.get(videoId);
+  if (cached && cached.expiresAt > Date.now()) return cached.url;
+
+  const url = await fetchHlsPlaylist(videoId).catch(() => null);
+  // Playlist URLs expire like stream URLs; "no HLS for this video" is remembered for a while so a retry is cheap.
+  hlsCache.set(videoId, { url, expiresAt: Date.now() + (url ? 60 * 60_000 : HLS_MISS_TTL_MS) });
+  return url;
 }
 
 export async function resolveYouTubeStream(
   videoId: string,
   meta: { title: string; artist: string },
 ): Promise<ResolvedStreamPayload> {
-  const url = await streamUrlFor(videoId);
-  return {
-    url: registerStream(url, RELAY_TTL_MS),
-    title: meta.title,
-    artist: meta.artist,
-    provider: YOUTUBE_PROVIDER,
-    trackId: videoId,
-  };
+  // Both lookups run at once: HLS wins when it exists, and the fallback costs no extra time.
+  const [hls, progressive] = await Promise.allSettled([hlsPlaylistFor(videoId), streamUrlFor(videoId)]);
+  const base = { title: meta.title, artist: meta.artist, provider: YOUTUBE_PROVIDER, trackId: videoId };
+
+  if (hls.status === 'fulfilled' && hls.value) {
+    return { ...base, url: registerHlsPlaylist(hls.value, RELAY_TTL_MS), format: 'hls' };
+  }
+  if (progressive.status === 'fulfilled') {
+    return { ...base, url: registerStream(progressive.value, RELAY_TTL_MS) };
+  }
+  throw progressive.reason;
 }

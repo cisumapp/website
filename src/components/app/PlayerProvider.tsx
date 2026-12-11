@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import posthog from 'posthog-js';
 import { parseDuration, resolvePlayback, trackKey } from '@/lib/music/client';
+import { loadSource } from '@/lib/music/hls-client';
 import { addListenedSeconds, recordPlayStart } from '@/lib/music/history';
 import type { MusicTrack } from '@/lib/music/types';
 
@@ -92,16 +93,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             albumTitle: payload.albumTitle ?? track.albumTitle,
           };
           setState((s) => ({ ...s, track: resolved }));
-          audio.src = payload.url;
           recordPlayStart(resolved);
           listened.current = { key: trackKey(resolved), last: 0, pending: 0 };
           posthog.capture('track_played', { title: track.title, artist: track.artist, provider: track.provider });
-          return audio.play().catch((error: unknown) => {
-            // Autoplay refused (no user gesture left after the network round trip): wait for a tap.
-            if (controller.signal.aborted) return;
-            console.warn('Playback needs a tap:', error);
-            setState((s) => ({ ...s, status: 'paused' }));
-          });
+          return loadSource(audio, payload.url, payload.format, controller.signal)
+            .then(() => (controller.signal.aborted ? undefined : audio.play()))
+            .catch((error: unknown) => {
+              // Autoplay refused (no user gesture left after the network round trip): wait for a tap.
+              if (controller.signal.aborted) return;
+              console.warn('Playback needs a tap:', error);
+              setState((s) => ({ ...s, status: 'paused' }));
+            });
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;

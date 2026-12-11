@@ -83,9 +83,12 @@ Notes on the table:
 resolves the iOS-client progressive URL (about 0.3 s, cached per video) through the same token relay as the wasm sources.
 Search and play bypass the wasm queue, so they never wait on it.
 
-Known limit: those progressive googlevideo URLs serve only the first ~1 MiB (about a minute of audio); later ranges return
-403, on every client youtubei.js can give a URL for. The Swift `YouTubeSDK` does not hit this: it has no PO token
-(`poTokenProvider = nil`) and plays HLS manifests (`hlsManifestUrl`) from the iOS, MWEB, TVEmbedded and AndroidVR clients
-with the exact client versions listed in `InnerTubeClients.swift`. Probe from this machine: the iOS client returned an HLS
-manifest for some videos only, and its segments served multi-MB responses without any token. So the fix is HLS, either by
-porting `YouTubeSDK`'s player-info path to wasm (the plan) or by a JS HLS path (manifest rewrite relay plus hls.js).
+HLS first: the iOS client's `hls_manifest_url` is fetched, its audio-only rendition is relayed through
+`/api/music/hls/<token>` (playlist and segment URLs rewritten, googlevideo is IP-locked), and the browser plays it with
+native HLS or hls.js (loaded only when needed). Start is about 0.9 s on a dev server once the track is resolved.
+
+Known limit: from this machine HLS came back for only 1 of 12 music videos. For the rest the app falls back to the
+progressive itag-140 URL, which googlevideo serves only up to ~1 MiB (about a minute); later ranges return 403. The Swift
+`YouTubeSDK` plays further because it runs on a home IP, and its WebSafari/MWEB requests are bot-gated ("Sign in to
+confirm you're not a bot") from here. A PO token would lift it; minting one is bot-detection circumvention and was not
+built. Details and the wasm-port assessment: `docs/providers/youtube-wasm-port.md`.
