@@ -17,6 +17,11 @@ const nextConfig: NextConfig = {
             },
         ];
     },
+    // The wasm module is opened with fs.readFile from a computed path, which file tracing can't see:
+    // without this the Vercel function has no ProviderSDKWasm.wasm and every search fails with ENOENT.
+    outputFileTracingIncludes: {
+        "/api/music/**": ["./src/wasm/**"],
+    },
     skipTrailingSlashRedirect: true,
     allowedDevOrigins: ["192.168.31.191"],
     images: {
