@@ -13,7 +13,6 @@ import {
   ArtistHero, FloatingPlayer, VinylArtwork 
 } from '@/components/glass';
 import { NavPill } from '@/components/glass/NavPill';
-import { LastFmConnectionCard } from '@/components/LastFmConnectionCard';
 import posthog from "posthog-js";
 
 export default function MusicPlayerPage() {
@@ -213,10 +212,6 @@ export default function MusicPlayerPage() {
               />
               <Search className="absolute left-3 top-2.5 w-3.5 h-3.5 text-zinc-500 group-focus-within:text-blue-400 transition" />
             </form>
-          </div>
-
-          <div className="px-1">
-            <LastFmConnectionCard />
           </div>
 
           {/* Section 1: Navigation */}
