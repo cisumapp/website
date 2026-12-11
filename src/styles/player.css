@@ -1,0 +1,201 @@
+/*
+ * Player surfaces: glass, vinyl, skeletons, shelves. Colours are variables from tokens.css only.
+ *
+ * Motion rules used here:
+ * - Hover/press feedback is a CSS transition (always interruptible), never a keyframe.
+ * - The only keyframe is the skeleton shimmer, which nothing can touch.
+ * - Springs are approximated with linear() easing; JS-driven motion uses framer-motion springs.
+ * - prefers-reduced-motion removes movement and keeps opacity changes.
+ */
+:root {
+  --spring: linear(0, 0.2 6%, 0.72 18%, 1.04 32%, 1.07 40%, 1.01 56%, 0.995 70%, 1);
+  --dur-press: 160ms;
+  --dur-move: 420ms;
+  --card: 148px; /* shelf cover size; skeletons and cards share it so nothing shifts */
+}
+@media (min-width: 1024px) {
+  :root {
+    --card: 176px;
+  }
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- glass ---------- */
+.glass {
+  position: relative;
+  background: var(--c-glass-solid);
+  border: 1px solid var(--c-glass-border);
+  box-shadow:
+    0 14px 36px -10px var(--c-shadow),
+    inset 0 1px 0 var(--c-glass-highlight);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .glass {
+    background: var(--c-glass-fill);
+    -webkit-backdrop-filter: blur(24px) saturate(1.7);
+    backdrop-filter: blur(24px) saturate(1.7);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--c-glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* ---------- focus ---------- */
+.focus-ring:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 2px;
+}
+
+/* ---------- press feedback ---------- */
+.pressable {
+  transition: transform var(--dur-press) var(--spring), opacity var(--dur-press) ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.pressable:active {
+  transform: scale(0.97);
+}
+
+/* ---------- vinyl record ---------- */
+.vinyl {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  box-shadow: 0 8px 20px -8px var(--c-shadow);
+}
+.vinyl__disc {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    repeating-radial-gradient(circle at 50% 50%, var(--c-vinyl-groove-a) 0 1px, var(--c-vinyl-groove-b) 1px 3px),
+    var(--c-vinyl);
+}
+.vinyl__label {
+  position: absolute;
+  inset: 33%;
+  border-radius: 50%;
+  background-color: var(--c-accent);
+  background-size: cover;
+  background-position: center;
+  box-shadow: 0 0 0 2px var(--c-vinyl);
+}
+.vinyl__hole {
+  position: absolute;
+  inset: 48.5%;
+  border-radius: 50%;
+  background: var(--c-vinyl-hole);
+}
+/* The light does not rotate with the record, so the sheen sits outside the spinning disc. */
+.vinyl__sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(from 25deg, transparent 0 18%, var(--c-vinyl-sheen) 25%, transparent 32% 68%, var(--c-vinyl-sheen) 75%, transparent 82%);
+}
+
+/* ---------- track card: sleeve with the record peeking out ---------- */
+.card-art {
+  position: relative;
+  width: var(--card);
+  height: var(--card);
+}
+.card-art__record {
+  position: absolute;
+  top: 6%;
+  right: 0;
+  width: 88%;
+  transform: translateX(0);
+  transition: transform var(--dur-move) var(--spring);
+}
+.card-art__sleeve {
+  position: absolute;
+  inset: 0 12% 0 0;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 10px 22px -10px var(--c-shadow);
+  transition: transform var(--dur-move) var(--spring);
+}
+.track-card:hover .card-art__record,
+.track-card:focus-visible .card-art__record {
+  transform: translateX(5%);
+}
+.track-card:hover .card-art__sleeve,
+.track-card:focus-visible .card-art__sleeve {
+  transform: translateX(-2%);
+}
+
+/* ---------- shelves ---------- */
+.shelf {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  padding: 4px 20px 12px;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 20px;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.shelf::-webkit-scrollbar {
+  display: none;
+}
+.shelf > * {
+  scroll-snap-align: start;
+  flex: none;
+}
+
+/* ---------- skeletons: same box as the content they stand in for ---------- */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--c-fill-subtle);
+  border-radius: 8px;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, var(--c-fill-strong), transparent);
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes skeleton-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* ---------- sheets ---------- */
+.sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--c-scrim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pressable,
+  .card-art__record,
+  .card-art__sleeve {
+    transition: none;
+  }
+  .pressable:active {
+    transform: none;
+  }
+  .track-card:hover .card-art__record,
+  .track-card:focus-visible .card-art__record,
+  .track-card:hover .card-art__sleeve,
+  .track-card:focus-visible .card-art__sleeve {
+    transform: none;
+  }
+  .skeleton::after {
+    animation: none;
+  }
+}

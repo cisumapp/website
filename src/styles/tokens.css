@@ -1,0 +1,93 @@
+/*
+ * cisum colour tokens. This is the only file that holds colour values; everything else
+ * reads a variable. Values mirror the iOS/macOS app's Aesthetics/DesignTokens (warm cream in
+ * light, near-black navy in dark) so the web player reads as the same product.
+ *
+ * Each token is `light-dark(<light>, <dark>)`, resolved from the nearest `color-scheme`.
+ * The site as a whole stays dark; the player opts in to the system setting with
+ * `data-theme="auto"` ("light" / "dark" force one, which the checks and screenshots use).
+ *
+ * `bun run check:contrast` verifies the pairs listed in scripts/check-contrast.ts for both
+ * schemes (WCAG 2.1: body text >= 4.5, large text and UI >= 3).
+ */
+:root {
+  color-scheme: dark;
+}
+[data-theme="auto"] {
+  color-scheme: light dark;
+}
+[data-theme="light"] {
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root {
+  /* Surfaces */
+  --c-bg: light-dark(#fdf6e3, #101014);
+  --c-surface: light-dark(#eee8d5, #1c1c22);
+  --c-elevated: light-dark(#fff9ea, #272731);
+
+  /* Text */
+  --c-text: light-dark(#151515, #f7f4ec);
+  --c-text-2: light-dark(#5e5951, #b7b1a6);
+  --c-text-3: light-dark(#665f55, #8f897f); /* captions and hints only */
+  --c-link: light-dark(#7a5c00, #e6b84b);
+  --c-danger: light-dark(#b3261e, #ff7a70);
+  --c-warning: light-dark(#9a4f00, #ffb45e);
+
+  /* Brand */
+  --c-accent: light-dark(#cbc2a5, #b8a879);
+  --c-on-accent: #151515;
+  --c-yellow: light-dark(#b58900, #e6b84b);
+
+  /* Fills and lines (translucent, so they sit on any surface) */
+  --c-fill-subtle: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.06));
+  --c-fill-strong: light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.12));
+  --c-separator: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
+  --c-focus: light-dark(#7a5c00, #e6b84b);
+  --c-scrim: light-dark(rgb(21 21 21 / 0.35), rgb(0 0 0 / 0.55));
+
+  /* Glass: translucent fill + hairline + top highlight, drawn over a blurred backdrop.
+     --c-glass-solid is the opaque stand-in when blur or transparency is unavailable. */
+  --c-glass-fill: light-dark(rgb(255 249 234 / 0.62), rgb(28 28 34 / 0.58));
+  --c-glass-solid: light-dark(#fff9ea, #232329);
+  --c-glass-border: light-dark(rgb(21 21 21 / 0.1), rgb(255 255 255 / 0.14));
+  --c-glass-highlight: light-dark(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.2));
+  --c-shadow: light-dark(rgb(60 40 10 / 0.18), rgb(0 0 0 / 0.5));
+
+  /* On media: text over artwork and the Rechords card is always on a dark surface */
+  --c-on-media: #ffffff;
+  --c-on-media-2: rgb(255 255 255 / 0.72);
+
+  /* Vinyl record */
+  --c-vinyl: #0b0b0e;
+  --c-vinyl-groove-a: #17171c;
+  --c-vinyl-groove-b: #0e0e12;
+  --c-vinyl-sheen: rgb(255 255 255 / 0.13);
+  --c-vinyl-hole: light-dark(#fdf6e3, #101014);
+
+  /* Rechords (same card in both schemes, as in the app) */
+  --c-rechords-card: #282b3a;
+  --c-rechords-gold: #b9985a;
+  --c-rechords-text: rgb(255 255 255 / 0.92);
+  --c-rechords-text-2: rgb(255 255 255 / 0.62);
+
+  /* Cover placeholders, picked by hashing the title */
+  --c-art-1: light-dark(#d9c9a3, #5b4b2c);
+  --c-art-2: light-dark(#c7d3c0, #2f4a3d);
+  --c-art-3: light-dark(#cfc3d8, #483a5c);
+  --c-art-4: light-dark(#e2bfae, #6b3f30);
+  --c-art-5: light-dark(#b9cbd6, #2d4558);
+  --c-art-6: light-dark(#dcd3b0, #55532a);
+
+  /* Page atmosphere */
+  --c-glow: light-dark(rgb(203 194 165 / 0.55), rgb(184 168 121 / 0.16));
+
+  /* Legacy names the landing page and shadcn components still read */
+  --royal-background: #20222e;
+  --royal-highlights: #a28550;
+  --royal-blue: #4169e1;
+  --royal-dark: #191c26;
+}

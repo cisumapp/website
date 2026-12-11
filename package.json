@@ -7,7 +7,8 @@
     "build": "bun --bun next build",
     "start": "bun --bun next start",
     "lint": "eslint . --ext .ts,.tsx",
-    "package": "cd ~/Programming/Swift/Packages/StreamingKit/ProviderSDK && swift package --swift-sdk swift-6.3.2-RELEASE_wasm js && cd ~/Programming/JavaScript/cisum && cp -rf ~/Programming/Swift/Packages/StreamingKit/ProviderSDK/.build/plugins/PackageToJS/outputs/Package/* ./src/wasm/ && cp -f ~/Programming/Swift/Packages/StreamingKit/ProviderSDK/.build/plugins/PackageToJS/outputs/Package/ProviderSDKWasm.wasm ./public/wasm/"
+    "package": "cd ~/Programming/Swift/Packages/StreamingKit/ProviderSDK && swift package --swift-sdk swift-6.3.2-RELEASE_wasm js && cd ~/Programming/JavaScript/cisum && cp -rf ~/Programming/Swift/Packages/StreamingKit/ProviderSDK/.build/plugins/PackageToJS/outputs/Package/* ./src/wasm/ && cp -f ~/Programming/Swift/Packages/StreamingKit/ProviderSDK/.build/plugins/PackageToJS/outputs/Package/ProviderSDKWasm.wasm ./public/wasm/",
+    "check:contrast": "bun scripts/check-contrast.ts"
   },
   "dependencies": {
     "@bjorn3/browser_wasi_shim": "^0.4.2",

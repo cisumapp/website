@@ -1,53 +1,62 @@
 @import url('https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wdth,wght@6..144,25..151,1..1000&display=swap');
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "../styles/tokens.css";
+@import "../styles/player.css";
 
 @custom-variant dark (&:is(.dark *));
 
-/* Royal Gold & Royal Blue Theme */
+/* shadcn/ui variable names, pointed at the tokens. Colour values live in styles/tokens.css only. */
 :root {
-  /* Core colors from SwiftUI */
-  --royal-background: rgb(32, 34, 46);
-  --royal-highlights: rgb(162, 133, 80);
-  --royal-blue: rgb(65, 105, 225);
-  --royal-dark: rgb(25, 28, 38);
-
   --font-google-sans-flex: "Google Sans Flex", sans-serif;
   --radius: 0.625rem;
   --background: var(--royal-dark);
-  --foreground: oklch(0.985 0 0);
+  --foreground: var(--c-text);
   --card: var(--royal-background);
-  --card-foreground: oklch(0.985 0 0);
+  --card-foreground: var(--c-text);
   --popover: var(--royal-background);
-  --popover-foreground: oklch(0.985 0 0);
+  --popover-foreground: var(--c-text);
   --primary: var(--royal-highlights);
   --primary-foreground: var(--royal-dark);
   --secondary: var(--royal-background);
-  --secondary-foreground: oklch(0.985 0 0);
+  --secondary-foreground: var(--c-text);
   --muted: var(--royal-background);
-  --muted-foreground: oklch(0.708 0 0);
+  --muted-foreground: var(--c-text-2);
   --accent: var(--royal-highlights);
   --accent-foreground: var(--royal-dark);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: rgb(162 133 80 / 20%);
-  --input: rgb(162 133 80 / 15%);
+  --destructive: var(--c-danger);
+  --border: color-mix(in srgb, var(--royal-highlights) 20%, transparent);
+  --input: color-mix(in srgb, var(--royal-highlights) 15%, transparent);
   --ring: var(--royal-highlights);
   --chart-1: var(--royal-highlights);
   --chart-2: var(--royal-blue);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
+  --chart-3: var(--c-yellow);
+  --chart-4: var(--c-art-3);
+  --chart-5: var(--c-art-4);
   --sidebar: var(--royal-background);
-  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-foreground: var(--c-text);
   --sidebar-primary: var(--royal-highlights);
   --sidebar-primary-foreground: var(--royal-dark);
   --sidebar-accent: var(--royal-background);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: rgb(162 133 80 / 20%);
+  --sidebar-accent-foreground: var(--c-text);
+  --sidebar-border: color-mix(in srgb, var(--royal-highlights) 20%, transparent);
   --sidebar-ring: var(--royal-highlights);
 }
 
 @theme inline {
+  --color-page: var(--c-bg);
+  --color-surface: var(--c-surface);
+  --color-raised: var(--c-elevated);
+  --color-ink: var(--c-text);
+  --color-ink-2: var(--c-text-2);
+  --color-ink-3: var(--c-text-3);
+  --color-link: var(--c-link);
+  --color-brand: var(--c-accent);
+  --color-on-brand: var(--c-on-accent);
+  --color-fill: var(--c-fill-subtle);
+  --color-fill-strong: var(--c-fill-strong);
+  --color-line: var(--c-separator);
+  --color-danger: var(--c-danger);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: "Google Sans Flex", sans-serif;
@@ -97,7 +106,8 @@
 
   html,
   body {
-    @apply bg-black text-white;
+    background-color: var(--c-bg);
+    color: var(--c-text);
     font-stretch: 125%;
     font-variation-settings: "wdth" 125;
   }
@@ -113,4 +123,9 @@
     opacity: 0.03;
     mix-blend-mode: overlay;
   }
+}
+
+/* The grain overlay belongs to the dark marketing pages; the player is a clean surface. */
+body:has([data-theme="auto"])::before {
+  display: none;
 }
