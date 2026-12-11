@@ -27,18 +27,23 @@ async function handleSearch(request: NextRequest) {
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
+        // The client may hang up mid-search; enqueue/close on a cancelled stream throw.
+        const send = (payload: unknown) => {
+          try {
+            controller.enqueue(encoder.encode(JSON.stringify(payload) + '\n'));
+          } catch {}
+        };
+
         try {
-          await searchTracksStream(query, (tracks) => {
-            const chunk = JSON.stringify({ tracks }) + '\n';
-            controller.enqueue(encoder.encode(chunk));
-          });
-          controller.close();
+          await searchTracksStream(query, (tracks) => send({ tracks }), request.signal);
         } catch (error) {
           console.error('Search streaming failed:', error);
-          const errChunk = JSON.stringify({ error: 'Search failed' }) + '\n';
-          controller.enqueue(encoder.encode(errChunk));
-          controller.close();
+          send({ error: 'Search failed' });
         }
+
+        try {
+          controller.close();
+        } catch {}
       },
     });
 

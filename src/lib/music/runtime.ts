@@ -224,8 +224,14 @@ export async function warmRuntime() {
 export async function searchTracksStream(
   query: string,
   onPartial: (tracks: MusicTrack[]) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   return enqueue(async () => {
+    // Abandoned while queued (the client navigated away): don't spend the wasm runtime on it.
+    if (signal?.aborted) {
+      return;
+    }
+
     await ensureRuntime();
 
     return await new Promise<void>((resolve, reject) => {
@@ -239,6 +245,7 @@ export async function searchTracksStream(
 
         settled = true;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', finish);
         if (pendingSearch?.requestId === requestId) {
           pendingSearch = null;
         }
@@ -246,6 +253,9 @@ export async function searchTracksStream(
       };
 
       const timer = setTimeout(finish, SEARCH_SOFT_DEADLINE_MS);
+      // An abort frees the queue for the next search; the wasm side finishes on its own and its
+      // late callbacks are dropped by request id.
+      signal?.addEventListener('abort', finish, { once: true });
 
       pendingSearch = { requestId, timer, onPartial, onComplete: finish };
 
