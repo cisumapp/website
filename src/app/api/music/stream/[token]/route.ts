@@ -34,9 +34,6 @@ export async function GET(
     const responseHeaders = new Headers();
     responseHeaders.set('Content-Type', upstreamResponse.headers.get('Content-Type') || 'audio/mpeg');
     responseHeaders.set('Cache-Control', 'no-store');
-    responseHeaders.set('Access-Control-Allow-Origin', '*');
-    responseHeaders.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    responseHeaders.set('Access-Control-Allow-Headers', 'Range');
     responseHeaders.set('Accept-Ranges', upstreamResponse.headers.get('Accept-Ranges') || 'bytes');
 
     const contentRange = upstreamResponse.headers.get('Content-Range');

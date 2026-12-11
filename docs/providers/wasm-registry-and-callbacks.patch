@@ -1,0 +1,288 @@
+diff --git a/Sources/ProviderSDKWasm/main.swift b/Sources/ProviderSDKWasm/main.swift
+index 6beedad..ffd1835 100644
+--- a/Sources/ProviderSDKWasm/main.swift
++++ b/Sources/ProviderSDKWasm/main.swift
+@@ -6,20 +6,56 @@ import Foundation
+ // Initialize Event Loop to support async/await with JavaScript promises
+ JavaScriptEventLoop.installGlobalExecutor()
+ 
+-// Thread-safe actor to cache federated search results
++// Bounded, merging cache of recent search results. Search results from several
++// callers (the web app serves many users from one runtime) must not evict each
++// other, so each search adds to the cache instead of replacing it.
+ actor TrackCache {
+     static let shared = TrackCache()
+-    private var tracks: [Track] = []
+-    
+-    func setTracks(_ list: [Track]) {
+-        self.tracks = list
++    private var tracks: [String: Track] = [:]
++    private var order: [String] = []
++    private let capacity = 2_000
++
++    private func key(_ provider: String, _ id: String) -> String {
++        provider + "\u{1F}" + id
++    }
++
++    func add(_ list: [Track]) {
++        for track in list {
++            let k = key(track.id.provider, track.id.value)
++            if tracks.updateValue(track, forKey: k) == nil { order.append(k) }
++        }
++        if order.count > capacity {
++            let overflow = order.count - capacity
++            for k in order.prefix(overflow) { tracks.removeValue(forKey: k) }
++            order.removeFirst(overflow)
++        }
+     }
+-    
++
+     func getTrack(providerId: String, trackId: String) -> Track? {
+-        return tracks.first { $0.id.provider == providerId && $0.id.value == trackId }
++        tracks[key(providerId, trackId)]
+     }
+ }
+ 
++// Single provider registry: search and playback both read it, so a provider
++// cannot be searchable without being playable (or the reverse).
++struct ProviderEntry: Sendable {
++    let id: String
++    let name: String
++    let provider: any MusicProvider
++}
++
++func makeProviders() -> [ProviderEntry] {
++    [
++        ProviderEntry(id: "qqmusic", name: "QQMusic", provider: QQMusicProvider()),
++        ProviderEntry(id: "kuwo", name: "Kuwo", provider: KuwoProvider()),
++        ProviderEntry(id: "tidal", name: "Tidal", provider: TidalProvider()),
++        ProviderEntry(id: "qobuz", name: "Qobuz", provider: QobuzProvider()),
++        ProviderEntry(id: "deezer", name: "Deezer", provider: DeezerProvider()),
++        ProviderEntry(id: "soundcloud", name: "SoundCloud", provider: SoundCloudProvider()),
++        ProviderEntry(id: "bilibili", name: "Bilibili", provider: BilibiliProvider()),
++    ]
++}
++
+ // Global Strong References to hold closures in memory
+ struct WasmController {
+     @MainActor static var searchClosure: JSClosure?
+@@ -28,13 +64,16 @@ struct WasmController {
+ 
+ print("=== ProviderSDK WASM Live Search Console Booted ===")
+ 
+-// 1. Expose the Wasm search function to JavaScript
++// 1. Expose the Wasm search function to JavaScript.
++//    performWasmSearch(query, requestId?) — requestId is echoed back on every callback
++//    so the caller can drop results that belong to an earlier, abandoned search.
+ Task { @MainActor in
+     WasmController.searchClosure = JSClosure { arguments in
+         guard let query = arguments.first?.string else { return .undefined }
+-        
++        let requestId = arguments.count > 1 ? (arguments[1].string ?? "") : ""
++
+         Task {
+-            await performFederatedSearch(query: query)
++            await performFederatedSearch(query: query, requestId: requestId)
+         }
+         return .undefined
+     }
+@@ -47,7 +86,7 @@ Task { @MainActor in
+         guard arguments.count >= 2,
+               let providerId = arguments[0].string,
+               let trackId = arguments[1].string else { return .undefined }
+-        
++
+         Task {
+             await playSelectedTrack(providerId: providerId, trackId: trackId)
+         }
+@@ -58,134 +97,121 @@ Task { @MainActor in
+ 
+ // MARK: - Search Logic
+ 
+-func performFederatedSearch(query: String) async {
++func jsTrackArray(_ tracks: [Track]) -> JSObject {
++    let global = JSObject.global
++    var jsResults = global.Array.function!.new()
++    for track in tracks {
++        var obj = global.Object.function!.new()
++        obj.title = .string(track.title)
++        obj.artist = .string(track.artists.map { $0.name }.joined(separator: ", "))
++        obj.provider = .string(track.id.provider)
++        obj.trackId = .string(track.id.value)
++        obj.duration = .string(SDKUtilities.formatDuration(track.duration))
++        obj.coverArt = .string(track.album.coverArtURL?.absoluteString ?? "")
++        obj.artistImage = .string(track.artists.first?.imageURL?.absoluteString ?? "")
++        obj.albumTitle = .string(track.album.title)
++        _ = jsResults.push!(obj)
++    }
++    return jsResults
++}
++
++func performFederatedSearch(query: String, requestId: String) async {
+     print("==================================================")
+     print("🔎 Performing Federated Search: '\(query)'")
+-    
+-    let providers: [(name: String, provider: MusicProvider)] = [
+-        ("QQMusic", QQMusicProvider()),
+-        ("Kuwo", KuwoProvider()),
+-        ("Tidal", TidalProvider()),
+-        ("Qobuz", QobuzProvider())
+-    ]
+-    
++
++    let providers = makeProviders()
+     var allTracks: [Track] = []
+     let global = JSObject.global
+-    
++
+     // Execute all provider search queries in parallel
+     await withTaskGroup(of: [Track].self) { group in
+-        for test in providers {
++        for entry in providers {
+             group.addTask {
+                 do {
+-                    let results = try await test.provider.searchTracks(query: query, limit: 10, offset: 0)
+-                    print("✅ [\(test.name)] returned \(results.count) results.")
++                    let results = try await entry.provider.searchTracks(query: query, limit: 10, offset: 0)
++                    print("✅ [\(entry.name)] returned \(results.count) results.")
+                     return results
+                 } catch {
+-                    print("⚠️ [\(test.name)] search failed: \(error)")
++                    print("⚠️ [\(entry.name)] search failed: \(error)")
+                     return []
+                 }
+             }
+         }
+-        
++
+         for await results in group {
+             allTracks.append(contentsOf: results)
+-            
++
+             if !results.isEmpty {
+-                var jsPartialResults = global.Array.function!.new()
+-                for track in results {
+-                    var obj = global.Object.function!.new()
+-                    obj.title = .string(track.title)
+-                    obj.artist = .string(track.artists.map { $0.name }.joined(separator: ", "))
+-                    obj.provider = .string(track.id.provider)
+-                    obj.trackId = .string(track.id.value)
+-                    obj.duration = .string(SDKUtilities.formatDuration(track.duration))
+-                    obj.coverArt = .string(track.album.coverArtURL?.absoluteString ?? "")
+-                    obj.artistImage = .string(track.artists.first?.imageURL?.absoluteString ?? "")
+-                    obj.albumTitle = .string(track.album.title)
+-                    _ = jsPartialResults.push!(obj)
+-                }
+-                
++                // Cache before announcing, so a track the UI can see is always playable.
++                await TrackCache.shared.add(results)
+                 if let onPartialSearchResults = global.onPartialSearchResults.function {
+-                    _ = onPartialSearchResults(jsPartialResults)
++                    _ = onPartialSearchResults(jsTrackArray(results), requestId)
+                 }
+             }
+         }
+     }
+-    
++
+     // Sort all gathered tracks by match quality/scores if mappings are present
+     allTracks.sort { a, b in
+         let aTitle = a.title.lowercased()
+         let bTitle = b.title.lowercased()
+         let q = query.lowercased()
+-        
++
+         // Exact match takes priority
+         if aTitle == q && bTitle != q { return true }
+         if bTitle == q && aTitle != q { return false }
+         return false
+     }
+-    
+-    print("🔎 Found total of \(allTracks.count) tracks across all active shims.")
+-    
+-    // Cache the tracks in the thread-safe actor
+-    await TrackCache.shared.setTracks(allTracks)
+-    
+-    // Convert Swift track results to JavaScript-loadable Objects
+-    var jsResults = global.Array.function!.new()
+-    
+-    for track in allTracks {
+-        var obj = global.Object.function!.new()
+-        obj.title = .string(track.title)
+-        obj.artist = .string(track.artists.map { $0.name }.joined(separator: ", "))
+-        obj.provider = .string(track.id.provider)
+-        obj.trackId = .string(track.id.value)
+-        obj.duration = .string(SDKUtilities.formatDuration(track.duration))
+-        obj.coverArt = .string(track.album.coverArtURL?.absoluteString ?? "")
+-        obj.artistImage = .string(track.artists.first?.imageURL?.absoluteString ?? "")
+-        obj.albumTitle = .string(track.album.title)
+-        _ = jsResults.push!(obj)
+-    }
+-    
++
++    print("🔎 Found total of \(allTracks.count) tracks across \(providers.count) providers.")
++
+     if let updateSearchResults = global.updateSearchResults.function {
+-        _ = updateSearchResults(jsResults)
++        _ = updateSearchResults(jsTrackArray(allTracks), requestId)
+     }
+     print("==================================================")
+ }
+ 
+ // MARK: - Playback Logic
+ 
++/// Tells JavaScript a stream could not be resolved, so it can fail now instead of
++/// waiting out its timeout. onPlayError(provider, trackId, message)
++func reportPlayError(providerId: String, trackId: String, message: String) {
++    if let onPlayError = JSObject.global.onPlayError.function {
++        _ = onPlayError(providerId, trackId, message)
++    }
++}
++
+ func playSelectedTrack(providerId: String, trackId: String) async {
+     guard let track = await TrackCache.shared.getTrack(providerId: providerId, trackId: trackId) else {
+         print("❌ Selected track not found in cache.")
++        reportPlayError(providerId: providerId, trackId: trackId, message: "Track not found in cache; search again")
+         return
+     }
+-    
++
+     print("--------------------------------------------------")
+     print("Resolving streaming URL for '\(track.title)'...")
+-    
+-    let provider: MusicProvider
+-    switch providerId {
+-    case "qqmusic": provider = QQMusicProvider()
+-    case "kuwo": provider = KuwoProvider()
+-    case "tidal": provider = TidalProvider()
+-    case "qobuz": provider = QobuzProvider()
+-    default:
++
++    guard let entry = makeProviders().first(where: { $0.id == providerId }) else {
+         print("❌ Unknown provider ID: \(providerId)")
++        reportPlayError(providerId: providerId, trackId: trackId, message: "Unknown provider \(providerId)")
+         return
+     }
+-    
++
+     do {
+-        let stream = try await provider.getStream(for: track, quality: .standard)
++        let stream = try await entry.provider.getStream(for: track, quality: .standard)
+         print("🎉 Success! Resolved Stream URL: \(stream.url.absoluteString)")
+         let artistNames = track.artists.map { $0.name }.joined(separator: ", ")
+-        
++
+         let global = JSObject.global
+         if let playAudio = global.playAudio.function {
+             let cover = track.album.coverArtURL?.absoluteString ?? ""
+             let artImage = track.artists.first?.imageURL?.absoluteString ?? ""
+             let albumName = track.album.title
+-            _ = playAudio(stream.url.absoluteString, track.title, artistNames, cover, artImage, albumName)
++            // provider/trackId ride along so a late result can't resolve a different request.
++            _ = playAudio(stream.url.absoluteString, track.title, artistNames, cover, artImage, albumName, providerId, trackId)
+         }
+     } catch {
+         print("❌ Failed to resolve stream URL from \(providerId): \(error)")
++        reportPlayError(providerId: providerId, trackId: trackId, message: "\(error)")
+     }
+ }

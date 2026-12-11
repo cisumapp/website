@@ -4,18 +4,14 @@ import { instantiate } from '@/wasm/instantiate.js';
 import type { MusicTrack, ResolvedStreamPayload } from './types';
 
 const RUNTIME_READY_TIMEOUT_MS = 30_000;
-const CALLBACK_TIMEOUT_MS = 60_000;
+const PLAY_TIMEOUT_MS = 60_000;
+// Partial results already reached the client; a slow provider must not hold the spinner forever.
+const SEARCH_SOFT_DEADLINE_MS = 20_000;
 const STREAM_TTL_MS = 10 * 60 * 1000;
 
 type StreamEntry = {
   url: string;
   expiresAt: number;
-};
-
-type PendingSearch = {
-  resolve: (tracks: MusicTrack[]) => void;
-  reject: (error: unknown) => void;
-  timer: ReturnType<typeof setTimeout>;
 };
 
 type PendingPlay = {
@@ -26,11 +22,24 @@ type PendingPlay = {
   timer: ReturnType<typeof setTimeout>;
 };
 
+type PendingSearch = {
+  requestId: string;
+  timer: ReturnType<typeof setTimeout>;
+  onPartial: (tracks: MusicTrack[]) => void;
+  onComplete: () => void;
+};
+
+/**
+ * Functions the Swift wasm module installs on globalThis (performWasmSearch, playWasmTrack)
+ * and the callbacks it calls back into. Callbacks tolerate an older wasm build that omits
+ * the trailing requestId / provider / trackId arguments.
+ */
 type GlobalState = {
-  performWasmSearch?: (query: string) => void;
+  performWasmSearch?: (query: string, requestId: string) => void;
   playWasmTrack?: (provider: string, trackId: string) => void;
-  updateSearchResults?: (tracks: unknown) => void;
-  onPartialSearchResults?: (tracks: unknown) => void;
+  updateSearchResults?: (tracks: unknown, requestId?: string) => void;
+  onPartialSearchResults?: (tracks: unknown, requestId?: string) => void;
+  onPlayError?: (provider: string, trackId: string, message: string) => void;
   playAudio?: (
     url: string,
     title: string,
@@ -38,20 +47,14 @@ type GlobalState = {
     cover?: string,
     artistImage?: string,
     albumTitle?: string,
+    provider?: string,
+    trackId?: string,
   ) => void;
-};
-
-type PendingStreamSearch = {
-  timer: ReturnType<typeof setTimeout>;
-  onPartial: (tracks: MusicTrack[]) => void;
-  onComplete: () => void;
-  onError: (error: unknown) => void;
 };
 
 let runtimePromise: Promise<void> | null = null;
 let requestQueue: Promise<void> = Promise.resolve();
 let pendingSearch: PendingSearch | null = null;
-let pendingStreamSearch: PendingStreamSearch | null = null;
 let pendingPlay: PendingPlay | null = null;
 const streamStore = new Map<string, StreamEntry>();
 
@@ -61,24 +64,21 @@ function getGlobalState(): GlobalState {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function normalizeTrack(track: any): MusicTrack {
+  const text = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : undefined);
   return {
     title: typeof track?.title === 'string' ? track.title : '',
     artist: typeof track?.artist === 'string' ? track.artist : '',
     provider: typeof track?.provider === 'string' ? track.provider : 'UNKNOWN',
     trackId: typeof track?.trackId === 'string' ? track.trackId : '',
     duration: typeof track?.duration === 'string' ? track.duration : '',
-    coverArt: typeof track?.coverArt === 'string' && track.coverArt.length > 0 ? track.coverArt : undefined,
-    artistImage: typeof track?.artistImage === 'string' && track.artistImage.length > 0 ? track.artistImage : undefined,
-    albumTitle: typeof track?.albumTitle === 'string' && track.albumTitle.length > 0 ? track.albumTitle : undefined,
+    coverArt: text(track?.coverArt),
+    artistImage: text(track?.artistImage),
+    albumTitle: text(track?.albumTitle),
   };
 }
 
 function normalizeTracks(tracks: unknown): MusicTrack[] {
-  if (!Array.isArray(tracks)) {
-    return [];
-  }
-
-  return tracks.map((track) => normalizeTrack(track));
+  return Array.isArray(tracks) ? tracks.map(normalizeTrack) : [];
 }
 
 function cleanupExpiredStreams() {
@@ -119,28 +119,29 @@ function waitForGlobalFunction(name: keyof GlobalState, timeoutMs = RUNTIME_READ
   });
 }
 
+/** A callback belongs to the live search unless it names a different request. */
+function searchOwns(requestId?: string) {
+  return pendingSearch !== null && (requestId === undefined || requestId === '' || requestId === pendingSearch.requestId);
+}
+
 function installCallbacks() {
   const globalState = getGlobalState();
 
-  globalState.updateSearchResults = (tracks: unknown) => {
-    if (pendingSearch) {
-      const current = pendingSearch;
-      pendingSearch = null;
-      clearTimeout(current.timer);
-      current.resolve(normalizeTracks(tracks));
-    }
-
-    if (pendingStreamSearch) {
-      const current = pendingStreamSearch;
-      pendingStreamSearch = null;
-      clearTimeout(current.timer);
-      current.onComplete();
+  globalState.updateSearchResults = (_tracks: unknown, requestId?: string) => {
+    if (pendingSearch && searchOwns(requestId)) {
+      pendingSearch.onComplete();
     }
   };
 
-  globalState.onPartialSearchResults = (tracks: unknown) => {
-    if (pendingStreamSearch) {
-      pendingStreamSearch.onPartial(normalizeTracks(tracks));
+  globalState.onPartialSearchResults = (tracks: unknown, requestId?: string) => {
+    if (pendingSearch && searchOwns(requestId)) {
+      pendingSearch.onPartial(normalizeTracks(tracks));
+    }
+  };
+
+  globalState.onPlayError = (provider: string, trackId: string, message: string) => {
+    if (pendingPlay && pendingPlay.provider === provider.toLowerCase() && pendingPlay.trackId === trackId) {
+      pendingPlay.reject(new Error(message));
     }
   };
 
@@ -151,15 +152,19 @@ function installCallbacks() {
     cover?: string,
     artistImage?: string,
     albumTitle?: string,
+    provider?: string,
+    trackId?: string,
   ) => {
     if (!pendingPlay) {
       return;
     }
 
-    const current = pendingPlay;
-    pendingPlay = null;
-    clearTimeout(current.timer);
+    // A result for a request that already timed out must not resolve the next one.
+    if (provider !== undefined && (provider !== pendingPlay.provider || trackId !== pendingPlay.trackId)) {
+      return;
+    }
 
+    const current = pendingPlay;
     const token = randomUUID();
     streamStore.set(token, {
       url,
@@ -211,86 +216,38 @@ export async function warmRuntime() {
   await ensureRuntime();
 }
 
-export async function searchTracks(query: string): Promise<MusicTrack[]> {
-  return enqueue(async () => {
-    await ensureRuntime();
-
-    return await new Promise<MusicTrack[]>((resolve, reject) => {
-      let settled = false;
-      // eslint-disable-next-line prefer-const
-      let pending!: PendingSearch;
-
-      const finalize = (callback: () => void) => {
-        if (settled) {
-          return;
-        }
-
-        settled = true;
-        if (pendingSearch === pending) {
-          pendingSearch = null;
-        }
-
-        clearTimeout(pending.timer);
-        callback();
-      };
-
-      const timer = setTimeout(() => {
-        finalize(() => reject(new Error(`Search timed out after ${CALLBACK_TIMEOUT_MS}ms`)));
-      }, CALLBACK_TIMEOUT_MS);
-
-      pending = {
-        timer,
-        resolve: (tracks) => finalize(() => resolve(tracks)),
-        reject: (error) => finalize(() => reject(error)),
-      };
-      pendingSearch = pending;
-
-      try {
-        const globalState = getGlobalState();
-        if (typeof globalState.performWasmSearch !== 'function') {
-          throw new Error('performWasmSearch is not available');
-        }
-
-        globalState.performWasmSearch(query);
-      } catch (error) {
-        pendingSearch = null;
-        clearTimeout(timer);
-        reject(error);
-      }
-    });
-  });
-}
-
+/**
+ * Federated search across every provider the wasm module registers. `onPartial` fires once per
+ * provider that answers; the promise settles when all have, or at the soft deadline.
+ * Searches are serialized: the wasm module has one global callback slot.
+ */
 export async function searchTracksStream(
   query: string,
-  onPartial: (tracks: MusicTrack[]) => void
+  onPartial: (tracks: MusicTrack[]) => void,
 ): Promise<void> {
   return enqueue(async () => {
     await ensureRuntime();
 
     return await new Promise<void>((resolve, reject) => {
+      const requestId = randomUUID();
       let settled = false;
 
-      const finalize = (callback: () => void) => {
+      const finish = () => {
         if (settled) {
           return;
         }
 
         settled = true;
-        pendingStreamSearch = null;
-        callback();
+        clearTimeout(timer);
+        if (pendingSearch?.requestId === requestId) {
+          pendingSearch = null;
+        }
+        resolve();
       };
 
-      const timer = setTimeout(() => {
-        finalize(() => reject(new Error(`Search timed out after ${CALLBACK_TIMEOUT_MS}ms`)));
-      }, CALLBACK_TIMEOUT_MS);
+      const timer = setTimeout(finish, SEARCH_SOFT_DEADLINE_MS);
 
-      pendingStreamSearch = {
-        timer,
-        onPartial,
-        onComplete: () => finalize(() => resolve()),
-        onError: (error) => finalize(() => reject(error)),
-      };
+      pendingSearch = { requestId, timer, onPartial, onComplete: finish };
 
       try {
         const globalState = getGlobalState();
@@ -298,10 +255,11 @@ export async function searchTracksStream(
           throw new Error('performWasmSearch is not available');
         }
 
-        globalState.performWasmSearch(query);
+        globalState.performWasmSearch(query, requestId);
       } catch (error) {
-        pendingStreamSearch = null;
+        settled = true;
         clearTimeout(timer);
+        pendingSearch = null;
         reject(error);
       }
     });
@@ -313,35 +271,32 @@ export async function resolveStream(provider: string, trackId: string): Promise<
     await ensureRuntime();
 
     return await new Promise<ResolvedStreamPayload>((resolve, reject) => {
-      let settled = false;
-      // eslint-disable-next-line prefer-const
-      let pending!: PendingPlay;
       const normalizedProvider = provider.toLowerCase();
+      let settled = false;
 
-      const finalize = (callback: () => void) => {
+      const settle = (callback: () => void) => {
         if (settled) {
           return;
         }
 
         settled = true;
+        clearTimeout(timer);
         if (pendingPlay === pending) {
           pendingPlay = null;
         }
-
-        clearTimeout(pending.timer);
         callback();
       };
 
       const timer = setTimeout(() => {
-        finalize(() => reject(new Error(`Stream resolution timed out after ${CALLBACK_TIMEOUT_MS}ms`)));
-      }, CALLBACK_TIMEOUT_MS);
+        settle(() => reject(new Error(`Stream resolution timed out after ${PLAY_TIMEOUT_MS}ms`)));
+      }, PLAY_TIMEOUT_MS);
 
-      pending = {
+      const pending: PendingPlay = {
         timer,
         provider: normalizedProvider,
         trackId,
-        resolve: (payload) => finalize(() => resolve(payload)),
-        reject: (error) => finalize(() => reject(error)),
+        resolve: (payload) => settle(() => resolve(payload)),
+        reject: (error) => settle(() => reject(error)),
       };
       pendingPlay = pending;
 
@@ -353,9 +308,7 @@ export async function resolveStream(provider: string, trackId: string): Promise<
 
         globalState.playWasmTrack(normalizedProvider, trackId);
       } catch (error) {
-        pendingPlay = null;
-        clearTimeout(timer);
-        reject(error);
+        settle(() => reject(error));
       }
     });
   });
