@@ -76,3 +76,11 @@ Notes on the table:
 4. Radio: same route for `RadioKit` (`search`, `getStreamURL`).
 5. Spotify and Airbuds (history, home, wrapped) need a signed-in session. Do not bring tokens into this repo; they
    need a per-user server-side session design first.
+
+## youtubei.js on the web side (checked 2026-12-11)
+
+`youtubei.js` (^17) is installed and used only by `src/app/api/yt/audio/route.ts`, which nothing calls. From this machine
+`yt.music.search` answers in about 0.6 s and `getStreamingData` (IOS client) in about 0.3 s, but the googlevideo URLs it
+returns serve only the first ~1 MiB (about a minute of audio): ranges past that return 403. The `YTMUSIC` client behaves the
+same and the other clients return no URL. The usual cause is a missing PO token. Minting one means passing YouTube's
+BotGuard attestation, which this project does not do, so YouTube playback is not wired into `/play`.

@@ -12,6 +12,7 @@ const STREAM_TTL_MS = 10 * 60 * 1000;
 type StreamEntry = {
   url: string;
   expiresAt: number;
+  ttlMs: number;
 };
 
 type PendingPlay = {
@@ -182,15 +183,10 @@ function installCallbacks() {
     }
 
     const current = pendingPlay;
-    const token = randomUUID();
-    streamStore.set(token, {
-      url,
-      expiresAt: Date.now() + STREAM_TTL_MS,
-    });
-    cleanupExpiredStreams();
+    const relayUrl = registerStream(url);
 
     current.resolve({
-      url: `/api/music/stream/${token}`,
+      url: relayUrl,
       title,
       artist,
       provider: current.provider,
@@ -224,9 +220,21 @@ async function ensureRuntime() {
   await runtimePromise;
 }
 
+/** Hands the browser a same-origin URL for an upstream stream; the stream route relays it with Range support. */
+export function registerStream(url: string, ttlMs: number = STREAM_TTL_MS): string {
+  const token = randomUUID();
+  streamStore.set(token, { url, ttlMs, expiresAt: Date.now() + ttlMs });
+  cleanupExpiredStreams();
+  return `/api/music/stream/${token}`;
+}
+
 export function getStreamUrl(token: string): string | null {
   cleanupExpiredStreams();
-  return streamStore.get(token)?.url ?? null;
+  const entry = streamStore.get(token);
+  if (!entry) return null;
+  // Every read (each Range request while a song plays or is paused) keeps the token alive.
+  entry.expiresAt = Date.now() + entry.ttlMs;
+  return entry.url;
 }
 
 export async function warmRuntime() {
