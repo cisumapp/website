@@ -49,7 +49,14 @@ export async function searchStream(
     const chunk = JSON.parse(line) as { tracks?: MusicTrack[]; error?: string };
     if (chunk.error) throw new Error(chunk.error);
     if (chunk.tracks?.length) {
-      onTracks(chunk.tracks.map((track) => ({ ...track, provider: (track.provider || 'UNKNOWN').toUpperCase() })));
+      onTracks(
+        chunk.tracks.map((track) => ({
+          ...track,
+          provider: (track.provider || 'UNKNOWN').toUpperCase(),
+          // Some providers report 0:00 when they don't know the length.
+          duration: parseDuration(track.duration) > 0 ? track.duration : '',
+        })),
+      );
     }
   };
 
@@ -66,15 +73,14 @@ export async function searchStream(
 
 /** Asks the server to resolve a playable (proxied) stream URL for a searched track. */
 export async function resolvePlayback(
-  provider: string,
-  trackId: string,
+  track: Pick<MusicTrack, 'provider' | 'trackId' | 'title' | 'artist'>,
   signal?: AbortSignal,
 ): Promise<ResolvedStreamPayload> {
   const response = await fetch('/api/music/play', {
     method: 'POST',
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ provider, trackId }),
+    body: JSON.stringify({ provider: track.provider, trackId: track.trackId, title: track.title, artist: track.artist }),
     signal,
   });
 

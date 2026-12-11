@@ -14,10 +14,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Missing provider or trackId' }, { status: 400 });
     }
 
-    const playback = await resolveStream(provider, trackId);
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    const artist = typeof body.artist === 'string' ? body.artist.trim() : '';
+    const playback = await resolveStream(provider, trackId, `${artist} ${title}`.trim() || undefined, { title, artist });
     return NextResponse.json({ playback });
   } catch (error) {
     console.error('Music play relay failed:', error);
-    return NextResponse.json({ error: 'Playback resolution failed' }, { status: 500 });
+    const detail = process.env.NODE_ENV !== 'production' && error instanceof Error ? error.message : undefined;
+    return NextResponse.json({ error: 'Playback resolution failed', detail }, { status: 500 });
   }
 }

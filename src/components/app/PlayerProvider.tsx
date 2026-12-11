@@ -81,7 +81,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setState({ track, queue: nextQueue.length ? nextQueue : [track], status: 'loading', error: null });
       setClock({ current: 0, duration: parseDuration(track.duration) });
 
-      resolvePlayback(track.provider, track.trackId, controller.signal)
+      resolvePlayback(track, controller.signal)
         .then((payload) => {
           if (controller.signal.aborted) return;
           // The provider's resolved metadata can be fuller than the search row's.

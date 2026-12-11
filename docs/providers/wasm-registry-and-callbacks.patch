@@ -1,8 +1,6 @@
-diff --git a/Sources/ProviderSDKWasm/main.swift b/Sources/ProviderSDKWasm/main.swift
-index 6beedad..ffd1835 100644
---- a/Sources/ProviderSDKWasm/main.swift
-+++ b/Sources/ProviderSDKWasm/main.swift
-@@ -6,20 +6,56 @@ import Foundation
+--- a/Sources/ProviderSDKWasm/main.swift	2026-12-11 22:35:53
++++ b/Sources/ProviderSDKWasm/main.swift	2026-12-11 22:35:53
+@@ -6,20 +6,56 @@
  // Initialize Event Loop to support async/await with JavaScript promises
  JavaScriptEventLoop.installGlobalExecutor()
  
@@ -22,7 +20,8 @@ index 6beedad..ffd1835 100644
 +
 +    private func key(_ provider: String, _ id: String) -> String {
 +        provider + "\u{1F}" + id
-+    }
+     }
+-    
 +
 +    func add(_ list: [Track]) {
 +        for track in list {
@@ -34,8 +33,7 @@ index 6beedad..ffd1835 100644
 +            for k in order.prefix(overflow) { tracks.removeValue(forKey: k) }
 +            order.removeFirst(overflow)
 +        }
-     }
--    
++    }
 +
      func getTrack(providerId: String, trackId: String) -> Track? {
 -        return tracks.first { $0.id.provider == providerId && $0.id.value == trackId }
@@ -66,11 +64,15 @@ index 6beedad..ffd1835 100644
  // Global Strong References to hold closures in memory
  struct WasmController {
      @MainActor static var searchClosure: JSClosure?
-@@ -28,13 +64,16 @@ struct WasmController {
+@@ -28,13 +64,20 @@
  
  print("=== ProviderSDK WASM Live Search Console Booted ===")
  
 -// 1. Expose the Wasm search function to JavaScript
++// Tells the host that playWasmTrack works for any track returned by an earlier search (the cache
++// above merges), so it need not re-run a search before playing a track from history.
++JSObject.global.wasmTrackCacheMerges = .boolean(true)
++
 +// 1. Expose the Wasm search function to JavaScript.
 +//    performWasmSearch(query, requestId?) — requestId is echoed back on every callback
 +//    so the caller can drop results that belong to an earlier, abandoned search.
@@ -86,7 +88,7 @@ index 6beedad..ffd1835 100644
          }
          return .undefined
      }
-@@ -47,7 +86,7 @@ Task { @MainActor in
+@@ -47,7 +90,7 @@
          guard arguments.count >= 2,
                let providerId = arguments[0].string,
                let trackId = arguments[1].string else { return .undefined }
@@ -95,7 +97,7 @@ index 6beedad..ffd1835 100644
          Task {
              await playSelectedTrack(providerId: providerId, trackId: trackId)
          }
-@@ -58,134 +97,121 @@ Task { @MainActor in
+@@ -58,134 +101,121 @@
  
  // MARK: - Search Logic
  

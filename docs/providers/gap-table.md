@@ -63,6 +63,11 @@ Notes on the table:
    in `~/Programming/Swift/Packages/StreamingKit/ProviderSDK`. It registers Deezer/SoundCloud/Bilibili, merges the
    track cache instead of replacing it per search (one user's search currently evicts everyone else's tracks), echoes a
    `requestId`, and adds `onPlayError`. `runtime.ts` already speaks the new protocol and still works with the old binary.
+   Until then, with the shipped binary (the patch sets `wasmTrackCacheMerges`, which `runtime.ts` reads): a play for a
+   track outside the last completed search re-runs a search for `artist title`, picks the same song by provider, title and
+   artist, and plays that; a play that times out resets the wasm instance, because the shipped binary never reports a
+   failed play and can stay wedged afterwards. Not verified end to end: on the test machine a play after a fresh search
+   did not return a stream within 60 s (see the report), so treat in-browser audio as unconfirmed.
 2. Charts, Home and Trending: expose `YouTubeChartsClient` / `YouTubeMusicClient.getHomePage` through wasm. Blocked on
    `JavaScriptCore` in YouTubeSDK; either split a networking-only target out of YouTubeSDK or add a Node-side shim that
    the SDK calls for the cipher step.
