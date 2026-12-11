@@ -24,7 +24,7 @@ export function TrackCard({ track, active, onPlay }: CardProps) {
       aria-label={`Play ${track.title} by ${track.artist}`}
       aria-current={active || undefined}
       className="track-card pressable focus-ring block rounded-2xl text-left"
-      style={{ width: 'var(--card)' }}
+      style={{ width: 'var(--cover)' }}
     >
       <div className="card-art">
         <div className="card-art__record">
@@ -45,8 +45,8 @@ export function TrackCard({ track, active, onPlay }: CardProps) {
 /** Reserved space for a TrackCard while data loads: same box, same text lines. */
 export function TrackCardSkeleton() {
   return (
-    <div style={{ width: 'var(--card)' }} aria-hidden>
-      <div className="skeleton" style={{ width: 'var(--card)', height: 'var(--card)', borderRadius: 14 }} />
+    <div style={{ width: 'var(--cover)' }} aria-hidden>
+      <div className="skeleton" style={{ width: 'var(--cover)', height: 'var(--cover)', borderRadius: 14 }} />
       <div className="skeleton mt-2.5 h-5 w-3/4" />
       <div className="skeleton mt-0.5 h-4 w-1/2" />
     </div>

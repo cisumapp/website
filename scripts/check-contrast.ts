@@ -24,7 +24,7 @@ function parseColor(text: string): RGBA {
 // token name -> [light, dark]
 const tokens = new Map<string, [RGBA, RGBA]>();
 for (const [, name, value] of css.matchAll(/--c-([a-z0-9-]+):\s*([^;]+);/g)) {
-  const ld = value.match(/^light-dark\((.+)\)$/s);
+  const ld = value.match(/^light-dark\(([\s\S]+)\)$/);
   if (ld) {
     const [light, dark] = ld[1].split(/,(?![^(]*\))/);
     tokens.set(name, [parseColor(light), parseColor(dark)]);

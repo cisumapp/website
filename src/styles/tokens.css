@@ -10,16 +10,17 @@
  * `bun run check:contrast` verifies the pairs listed in scripts/check-contrast.ts for both
  * schemes (WCAG 2.1: body text >= 4.5, large text and UI >= 3).
  */
-:root {
+:root:root {
   color-scheme: dark;
 }
-[data-theme="auto"] {
+/* Doubled selectors: the component libraries on /play set color-scheme on :root and [data-theme] too. */
+[data-theme="auto"][data-theme="auto"] {
   color-scheme: light dark;
 }
-[data-theme="light"] {
+[data-theme="light"][data-theme="light"] {
   color-scheme: light;
 }
-[data-theme="dark"] {
+[data-theme="dark"][data-theme="dark"] {
   color-scheme: dark;
 }
 
