@@ -8,6 +8,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   KUWO: 'Kuwo',
   TIDAL: 'Tidal',
   QOBUZ: 'Qobuz',
+  YOUTUBE: 'YouTube',
   DEEZER: 'Deezer',
   SOUNDCLOUD: 'SoundCloud',
   BILIBILI: 'Bilibili',

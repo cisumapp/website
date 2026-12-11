@@ -79,8 +79,13 @@ Notes on the table:
 
 ## youtubei.js on the web side (checked 2026-12-11)
 
-`youtubei.js` (^17) is installed and used only by `src/app/api/yt/audio/route.ts`, which nothing calls. From this machine
-`yt.music.search` answers in about 0.6 s and `getStreamingData` (IOS client) in about 0.3 s, but the googlevideo URLs it
-returns serve only the first ~1 MiB (about a minute of audio): ranges past that return 403. The `YTMUSIC` client behaves the
-same and the other clients return no URL. The usual cause is a missing PO token. Minting one means passing YouTube's
-BotGuard attestation, which this project does not do, so YouTube playback is not wired into `/play`.
+`youtubei.js` (^17) is wired into `/play`: `src/lib/music/youtube.ts` searches with `yt.music.search` (about 0.6 s) and
+resolves the iOS-client progressive URL (about 0.3 s, cached per video) through the same token relay as the wasm sources.
+Search and play bypass the wasm queue, so they never wait on it.
+
+Known limit: those progressive googlevideo URLs serve only the first ~1 MiB (about a minute of audio); later ranges return
+403, on every client youtubei.js can give a URL for. The Swift `YouTubeSDK` does not hit this: it has no PO token
+(`poTokenProvider = nil`) and plays HLS manifests (`hlsManifestUrl`) from the iOS, MWEB, TVEmbedded and AndroidVR clients
+with the exact client versions listed in `InnerTubeClients.swift`. Probe from this machine: the iOS client returned an HLS
+manifest for some videos only, and its segments served multi-MB responses without any token. So the fix is HLS, either by
+porting `YouTubeSDK`'s player-info path to wasm (the plan) or by a JS HLS path (manifest rewrite relay plus hls.js).
