@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveStream, resolveStreamByMatch } from '@/lib/music/runtime';
 import { YOUTUBE_PROVIDER, resolveYouTubeStream } from '@/lib/music/youtube';
 
-// Order the wasm providers are tried when a track's own source fails. Best audio first.
-const FALLBACK_PROVIDERS = ['qobuz', 'tidal', 'qqmusic', 'kuwo'];
+// Order the wasm providers are tried when a track's own source fails. Qobuz last: from Vercel (bom1)
+// its stream resolve fails ("fetch failed") and Kuwo's search does too; QQMusic answers there.
+const FALLBACK_PROVIDERS = ['qqmusic', 'tidal', 'kuwo', 'qobuz'];
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

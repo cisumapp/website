@@ -6,6 +6,8 @@ import type { MusicTrack, ResolvedStreamPayload } from './types';
 
 const RUNTIME_READY_TIMEOUT_MS = 30_000;
 const PLAY_TIMEOUT_MS = 60_000;
+// A wasm provider that resolves at all answers in a few seconds; past this it is treated as dead.
+const FALLBACK_TRY_MS = 12_000;
 // Partial results already reached the client; a slow provider must not hold the spinner forever.
 const SEARCH_SOFT_DEADLINE_MS = 20_000;
 
@@ -412,15 +414,26 @@ export async function resolveStreamByMatch(
       .filter((c) => c.score >= 2)
       .sort((a, b) => b.score - a.score || a.rank - b.rank);
 
+    // One try per provider: when a provider can't stream from this host, its other matches can't either.
+    const perProvider = candidates.filter((c, i) => candidates.findIndex((o) => o.track.provider === c.track.provider) === i);
+
     let lastError: unknown = new Error('No alternate source had this track');
-    for (const { track } of candidates) {
+    for (const { track } of perProvider) {
       // Out of time: answer with the last error instead of starting a play the function can't finish.
       if (deadline && deadline - Date.now() < 3_000) break;
       try {
-        const payload = await playResolved(track.provider, track.trackId, timeLeft(deadline));
+        // The shipped wasm logs a failed resolve but never reports it, so a dead provider only shows
+        // up as a timeout. Cap each try so the next provider still gets a turn inside the budget.
+        const payload = await playResolved(track.provider, track.trackId, Math.min(FALLBACK_TRY_MS, timeLeft(deadline)));
         return { ...payload, title: match.title, artist: match.artist };
       } catch (error) {
         lastError = error;
+        // A timeout resets the wasm runtime (and its track cache); boot it again and repeat the search
+        // so the next provider's track is playable.
+        if (runtimePromise === null && (!deadline || deadline - Date.now() > 10_000)) {
+          await ensureRuntime();
+          await runSearch(query, () => {});
+        }
       }
     }
     throw lastError;
