@@ -22,7 +22,7 @@ const DOWNLOAD_LINKS: Record<Platform, string> = {
     mac: DISCORD_LINK,
     linux: DISCORD_LINK,
     android: ANDROID_FALLBACK_APK,
-    ios: "https://testflight.apple.com/join/DA8bhKJH",
+    ios: "https://testflight.apple.com/join/xDWsYvE1",
 };
 
 const PLATFORM_HINTS: Record<Platform, string> = {
