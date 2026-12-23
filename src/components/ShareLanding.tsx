@@ -1,7 +1,8 @@
+import { headers } from "next/headers";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-export function ShareLanding({
+export async function ShareLanding({
   badge,
   title,
   subtitle,
@@ -16,6 +17,9 @@ export function ShareLanding({
   openURL: string;
   children?: ReactNode;
 }) {
+  // Android browsers keep a link to the page's own site in the tab, so the button uses the app's scheme there.
+  const isAndroid = (await headers()).get("user-agent")?.includes("Android");
+  const href = isAndroid ? openURL.replace(/^https:\/\/www\.cisum\.studio\/(?=song|playlist)/, "cisum://") : openURL;
   return (
     <main className="min-h-dvh w-full flex items-center justify-center bg-black text-white px-6 py-16">
       <div className="w-full max-w-md flex flex-col items-center text-center gap-6">
@@ -35,7 +39,7 @@ export function ShareLanding({
         </div>
 
         <a
-          href={openURL}
+          href={href}
           className="w-full rounded-full bg-white text-black font-semibold py-3.5 transition-opacity hover:opacity-90"
         >
           Open in cisum

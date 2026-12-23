@@ -12,8 +12,9 @@ const isPublicRoute = createRouteMatcher([
   "/api/music/health(.*)",
   "/api/yt/audio(.*)",
   "/api/proxy(.*)",
-  // Deep-link sharing: AASA, shortener API, and public landing pages.
+  // Deep-link sharing: AASA, Android asset links, shortener API, and public landing pages.
   "/.well-known/apple-app-site-association",
+  "/.well-known/assetlinks.json",
   "/api/share(.*)",
   "/song(.*)",
   "/playlist(.*)",
