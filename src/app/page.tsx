@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { ArrowRight } from "lucide-react";
 import Image from "next/image";
 import dynamic from "next/dynamic";
-import { useState, useRef } from "react";
+import { useState, useRef, useSyncExternalStore } from "react";
 import { VinylAnimation } from "@/components/VinylAnimation";
 import { GridRuler } from "@/components/GridRuler";
 import { Navbar } from "@/components/Navbar";
@@ -47,7 +47,19 @@ const stagger = {
 
 const heroText = "an experience, like no other.";
 
+const IOS_APP = "https://testflight.apple.com/join/xDWsYvE1";
+const ANDROID_APP = "https://github.com/cisumapp/cisum/releases";
+
+/** Where Start Listening goes: the APK releases on Android, TestFlight everywhere else. */
+const useAppURL = () =>
+  useSyncExternalStore(
+    () => () => {},
+    () => (navigator.userAgent.includes("Android") ? ANDROID_APP : IOS_APP),
+    () => IOS_APP,
+  );
+
 export default function Home() {
+  const appURL = useAppURL();
   const [hasEntered, setHasEntered] = useState(false);
 
   return (
@@ -175,7 +187,7 @@ export default function Home() {
                 asChild
               >
                 <Link
-                  href="https://testflight.apple.com/join/xDWsYvE1"
+                  href={appURL}
                   onClick={() => posthog.capture("hero_download_clicked")}
                 >
                   Start Listening
@@ -203,6 +215,7 @@ export default function Home() {
 }
 
 function ClosingSection() {
+  const appURL = useAppURL();
   const [startPhysics, setStartPhysics] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
 
@@ -237,7 +250,7 @@ function ClosingSection() {
           asChild
         >
           <Link
-            href="https://testflight.apple.com/join/xDWsYvE1"
+            href={appURL}
             onClick={() => posthog.capture("cta_download_clicked")}
           >
             Start Listening
