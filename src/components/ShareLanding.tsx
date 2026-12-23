@@ -17,9 +17,10 @@ export async function ShareLanding({
   openURL: string;
   children?: ReactNode;
 }) {
-  // Android browsers keep a link to the page's own site in the tab, so the button uses the app's scheme there.
-  const isAndroid = (await headers()).get("user-agent")?.includes("Android");
-  const href = isAndroid ? openURL.replace(/^https:\/\/www\.cisum\.studio\/(?=song|playlist)/, "cisum://") : openURL;
+  // Android browsers, and Instagram's own on any phone (a story's Link sticker), keep a link to the page's own
+  // site in the tab, so the button uses the app's scheme there.
+  const usesScheme = /Android|Instagram/.test((await headers()).get("user-agent") ?? "");
+  const href = usesScheme ? openURL.replace(/^https:\/\/www\.cisum\.studio\/(?=song|playlist)/, "cisum://") : openURL;
   return (
     <main className="min-h-dvh w-full flex items-center justify-center bg-black text-white px-6 py-16">
       <div className="w-full max-w-md flex flex-col items-center text-center gap-6">
